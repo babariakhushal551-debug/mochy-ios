@@ -43,6 +43,29 @@ struct Playlist: Codable, Identifiable {
     var tracks: [String] = []
 }
 
+enum CatalogFilter: String, CaseIterable, Identifiable {
+    case songs = "Songs", albums = "Albums", artists = "Artists", playlists = "Playlists", videos = "Videos"
+    var id: Self { self }
+
+    var parameter: String {
+        switch self {
+        case .songs: return "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D"
+        case .videos: return "EgWKAQIQAWoKEAkQChAFEAMQBA%3D%3D"
+        case .albums: return "EgWKAQIYAWoKEAkQChAFEAMQBA%3D%3D"
+        case .artists: return "EgWKAQIgAWoKEAkQChAFEAMQBA%3D%3D"
+        case .playlists: return "EgeKAQQoAEABagoQAxAEEAoQCRAF"
+        }
+    }
+}
+
+struct CatalogCollection: Identifiable, Hashable {
+    let id: String
+    let title: String
+    let detail: String
+    let filter: CatalogFilter
+    let artwork: URL?
+}
+
 struct Played: Codable, Identifiable {
     var id = UUID()
     let trackID: String

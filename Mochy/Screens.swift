@@ -6,7 +6,9 @@ struct SearchScreen: View {
     @EnvironmentObject private var library: Library
     @AppStorage("source") private var source = Source.youtube
     @State private var query = ""
+    @State private var filter = CatalogFilter.songs
     @State private var results: [Track] = []
+    @State private var collections: [CatalogCollection] = []
     @State private var loading = false
     @State private var error: String?
 
@@ -15,35 +17,60 @@ struct SearchScreen: View {
             Picker("Source", selection: $source) {
                 ForEach([Source.youtube, .monochrome, .saavn, .local]) { source in Text(source.rawValue).tag(source) }
             }.pickerStyle(.menu)
+            if source == .youtube {
+                Picker("Results", selection: $filter) {
+                    ForEach(CatalogFilter.allCases) { Text($0.rawValue).tag($0) }
+                }.pickerStyle(.menu)
+            }
             if loading { ProgressView("Searching…").frame(maxWidth: .infinity) }
             else if let error {
                 ContentUnavailableView("Search unavailable", systemImage: "wifi.exclamationmark", description: Text(error))
-            } else if results.isEmpty {
+            } else if results.isEmpty && collections.isEmpty {
                 if query.nonEmpty == nil {
                     ContentUnavailableView("Find music", systemImage: "magnifyingglass", description: Text("Search by song, artist, or album name."))
                 } else { ContentUnavailableView.search(text: query) }
             } else {
                 ForEach(results) { TrackRow(track: $0, context: results) }
+                ForEach(collections) { collection in
+                    NavigationLink {
+                        CollectionScreen(collection: collection)
+                    } label: {
+                        HStack(spacing: 12) {
+                            CollectionCover(collection: collection, size: 46)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(collection.title).font(.subheadline.weight(.semibold))
+                                if !collection.detail.isEmpty {
+                                    Text(collection.detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
         .navigationTitle("Search")
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Songs, artists, albums")
-        .task(id: SearchRequest(query: query, source: source, localCount: library.data.saved.count)) {
+        .task(id: SearchRequest(query: query, source: source, filter: filter, localCount: library.data.saved.count)) {
             error = nil
             results = []
+            collections = []
             guard let text = query.nonEmpty else { loading = false; return }
             loading = true
             do {
                 try await Task.sleep(for: .milliseconds(320))
-                let found: [Track]
-                if source == .local {
+                var found: [Track] = []
+                var groups: [CatalogCollection] = []
+                if source == .youtube && filter != .songs && filter != .videos {
+                    groups = try await Catalog.collections(text, filter: filter)
+                } else if source == .local {
                     found = library.data.saved.compactMap { library.data.tracks[$0] }.filter {
                         $0.source == .local && ($0.title + " " + $0.subtitle).localizedCaseInsensitiveContains(text)
                     }
-                } else { found = try await Catalog.search(text, source: source) }
+                } else { found = try await Catalog.search(text, source: source, filter: filter) }
                 try Task.checkCancellation()
                 var seen = Set<String>()
                 results = found.filter { seen.insert($0.id).inserted }
+                collections = groups
             } catch {
                 guard !Task.isCancelled else { return }
                 self.error = error.localizedDescription
@@ -55,7 +82,78 @@ struct SearchScreen: View {
     private struct SearchRequest: Hashable {
         let query: String
         let source: Source
+        let filter: CatalogFilter
         let localCount: Int
+    }
+}
+
+private struct CollectionCover: View {
+    let collection: CatalogCollection
+    let size: CGFloat
+
+    var body: some View {
+        AsyncImage(url: collection.artwork) { phase in
+            if let artwork = phase.image {
+                artwork.resizable().scaledToFill()
+            } else {
+                Rectangle().fill(.purple.opacity(0.2)).overlay {
+                    Image(systemName: collection.filter == .artists ? "person" : "music.note.list")
+                        .font(.system(size: size * 0.3))
+                }
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: 9))
+        .accessibilityHidden(true)
+    }
+}
+
+private struct CollectionScreen: View {
+    @EnvironmentObject private var library: Library
+    @EnvironmentObject private var player: Player
+    let collection: CatalogCollection
+    @State private var tracks: [Track] = []
+    @State private var loading = true
+    @State private var failure: String?
+
+    var body: some View {
+        List {
+            if loading { ProgressView("Loading music…").frame(maxWidth: .infinity) }
+            else if let failure {
+                ContentUnavailableView("Couldn’t open this collection", systemImage: "wifi.exclamationmark", description: Text(failure))
+            } else if tracks.isEmpty {
+                ContentUnavailableView("No tracks returned", systemImage: "music.note.list")
+            } else {
+                Section {
+                    HStack(spacing: 14) {
+                        CollectionCover(collection: collection, size: 70)
+                        Text(collection.detail).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    Button("Play all", systemImage: "play.fill") {
+                        if let first = tracks.first { player.start(first, in: tracks) }
+                    }
+                    Button("Save as playlist", systemImage: "bookmark") {
+                        library.change {
+                            var playlist = Playlist(name: collection.title)
+                            for track in tracks {
+                                $0.tracks[track.id] = track
+                                playlist.tracks.append(track.id)
+                            }
+                            $0.playlists.append(playlist)
+                        }
+                    }
+                }
+                ForEach(tracks) { TrackRow(track: $0, context: tracks) }
+            }
+        }
+        .navigationTitle(collection.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id: collection.id) {
+            loading = true
+            defer { loading = false }
+            do { tracks = try await Catalog.browse(collection) }
+            catch { if !Task.isCancelled { failure = error.localizedDescription } }
+        }
     }
 }
 

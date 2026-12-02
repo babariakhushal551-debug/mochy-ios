@@ -78,14 +78,10 @@ enum Catalog {
         return try await json(request)
     }
 
-    static func search(_ query: String, source: Source) async throws -> [Track] {
+    static func search(_ query: String, source: Source, filter: CatalogFilter = .songs) async throws -> [Track] {
         switch source {
         case .youtube:
-            let root = try await innerTube(
-                music, endpoint: "search", client: "WEB_REMIX", version: "1.20260707.12.00",
-                id: "67", agent: desktopAgent,
-                body: ["query": query, "params": "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D"]
-            )
+            let root = try await musicRequest("search", body: ["query": query, "params": filter.parameter])
             return youtubeTracks(root)
         case .monochrome:
             var request = URLRequest(url: url(monochrome.appending(path: "search/tracks"),
@@ -101,6 +97,28 @@ enum Catalog {
             request.setValue("application/json", forHTTPHeaderField: "Accept")
             return saavnTracks(try await json(request))
         default: return []
+        }
+    }
+
+    private static func musicRequest(_ endpoint: String, body: [String: Any]) async throws -> [String: Any] {
+        try await innerTube(music, endpoint: endpoint, client: "WEB_REMIX", version: "1.20260707.12.00",
+                            id: "67", agent: desktopAgent, body: body)
+    }
+
+    static func collections(_ query: String, filter: CatalogFilter) async throws -> [CatalogCollection] {
+        let root = try await musicRequest("search", body: ["query": query, "params": filter.parameter])
+        return youtubeCollections(root, filter: filter)
+    }
+
+    static func browse(_ collection: CatalogCollection) async throws -> [Track] {
+        let root = try await musicRequest("browse", body: ["browseId": collection.id])
+        return youtubeTracks(root).map { track in
+            var track = track
+            if collection.filter == .albums {
+                track.album = collection.title
+                track.artwork = track.artwork ?? collection.artwork
+            }
+            return track
         }
     }
 
@@ -159,13 +177,34 @@ enum Catalog {
     }
 
     static func youtubeTracks(_ root: [String: Any]) -> [Track] {
-        var tracks: [Track] = []
         var seen = Set<String>()
+        return youtubeItems(root).compactMap(youtubeTrack).filter { seen.insert($0.id).inserted }
+    }
+
+    static func youtubeCollections(_ root: [String: Any], filter: CatalogFilter) -> [CatalogCollection] {
+        var seen = Set<String>()
+        return youtubeItems(root).compactMap { item in
+            let columns = item["flexColumns"] as? [[String: Any]] ?? []
+            let cardTitle = (item["title"] as? [String: Any])?["runs"] as? [[String: Any]]
+            let title = columns.first.map(runs) ?? cardTitle ?? []
+            let navigation = (item["navigationEndpoint"] ?? title.first?["navigationEndpoint"]) as? [String: Any]
+            let browse = navigation?["browseEndpoint"] as? [String: Any]
+            guard let id = browse?["browseId"] as? String, !id.isEmpty, seen.insert(id).inserted else { return nil }
+            let label = title.compactMap { $0["text"] as? String }.joined()
+            guard !label.isEmpty else { return nil }
+            let shade = columns.dropFirst().flatMap(runs)
+            let subtitle = shade.isEmpty ? (item["subtitle"] as? [String: Any])?["runs"] as? [[String: Any]] ?? [] : shade
+            return CatalogCollection(id: id, title: label, detail: subtitle.compactMap { $0["text"] as? String }.joined(),
+                                     filter: filter, artwork: artwork(item))
+        }
+    }
+
+    private static func youtubeItems(_ root: [String: Any]) -> [[String: Any]] {
+        var items: [[String: Any]] = []
         func walk(_ node: Any) {
             if let dictionary = node as? [String: Any] {
-                if let entry = dictionary["musicResponsiveListItemRenderer"] as? [String: Any],
-                   let track = youtubeTrack(entry), seen.insert(track.id).inserted {
-                    tracks.append(track)
+                if let entry = (dictionary["musicResponsiveListItemRenderer"] ?? dictionary["musicTwoRowItemRenderer"]) as? [String: Any] {
+                    items.append(entry)
                     return
                 }
                 for key in dictionary.keys.sorted() where key != "menu" {
@@ -176,17 +215,26 @@ enum Catalog {
             }
         }
         walk(root["contents"] ?? root)
-        return tracks
+        return items
+    }
+
+    private static func runs(_ column: [String: Any]) -> [[String: Any]] {
+        let renderer = (column["musicResponsiveListItemFlexColumnRenderer"]
+                        ?? column["musicResponsiveListItemFixedColumnRenderer"]) as? [String: Any]
+        return (renderer?["text"] as? [String: Any])?["runs"] as? [[String: Any]] ?? []
+    }
+
+    private static func artwork(_ item: [String: Any]) -> URL? {
+        let container = (item["thumbnail"] ?? item["thumbnailRenderer"]) as? [String: Any]
+        let renderer = container?["musicThumbnailRenderer"] as? [String: Any]
+        let thumbnails = (renderer?["thumbnail"] as? [String: Any])?["thumbnails"] as? [[String: Any]]
+        return secureURL((thumbnails?.last?["url"] as? String).flatMap(URL.init(string:)))
     }
 
     private static func youtubeTrack(_ item: [String: Any]) -> Track? {
         let columns = item["flexColumns"] as? [[String: Any]] ?? []
-        func runs(_ column: [String: Any]) -> [[String: Any]] {
-            let renderer = (column["musicResponsiveListItemFlexColumnRenderer"]
-                            ?? column["musicResponsiveListItemFixedColumnRenderer"]) as? [String: Any]
-            return (renderer?["text"] as? [String: Any])?["runs"] as? [[String: Any]] ?? []
-        }
-        let titleRuns = columns.first.map(runs) ?? []
+        let cardTitle = (item["title"] as? [String: Any])?["runs"] as? [[String: Any]]
+        let titleRuns = columns.first.map(runs) ?? cardTitle ?? []
         let title = titleRuns.compactMap { $0["text"] as? String }.joined()
         let titleNav = titleRuns.first?["navigationEndpoint"] as? [String: Any]
         let watch = titleNav?["watchEndpoint"] as? [String: Any]
@@ -194,7 +242,8 @@ enum Catalog {
         let navigation = (item["navigationEndpoint"] as? [String: Any])?["watchEndpoint"] as? [String: Any]
         guard let rawID = (playlist?["videoId"] ?? watch?["videoId"] ?? navigation?["videoId"]) as? String,
               let id = youtubeID(rawID), !title.isEmpty else { return nil }
-        let details = columns.dropFirst().flatMap(runs)
+        let second = columns.dropFirst().flatMap(runs)
+        let details = second.isEmpty ? (item["subtitle"] as? [String: Any])?["runs"] as? [[String: Any]] ?? [] : second
         func detail(_ prefix: String) -> [String] {
             details.compactMap { run in
                 let endpoint = run["navigationEndpoint"] as? [String: Any]
@@ -207,11 +256,8 @@ enum Catalog {
         let artist = artists.isEmpty ? details.first?["text"] as? String ?? "" : artists.joined(separator: ", ")
         let timeRuns = (item["fixedColumns"] as? [[String: Any]] ?? []).flatMap(runs) + details
         let time = timeRuns.compactMap { $0["text"] as? String }.compactMap(duration).last
-        let artworkRenderer = (item["thumbnail"] as? [String: Any])?["musicThumbnailRenderer"] as? [String: Any]
-        let thumbnails = (artworkRenderer?["thumbnail"] as? [String: Any])?["thumbnails"] as? [[String: Any]]
         return Track(id: "yt:\(id)", source: .youtube, title: title, artist: artist,
-                     album: detail("MPRE").first, duration: time,
-                     artwork: secureURL((thumbnails?.last?["url"] as? String).flatMap(URL.init(string:))))
+                     album: detail("MPRE").first, duration: time, artwork: artwork(item))
     }
 
     static func stream(for track: Track) async throws -> URL {

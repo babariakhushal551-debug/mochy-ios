@@ -33,3 +33,16 @@ let trackJSON: [String: Any] = [
 let tracks = Catalog.monochromeTracks(trackJSON)
 verify(tracks.count == 1 && tracks.first?.duration == 173.799 && tracks.first?.media?.path.hasSuffix("/157948484734181376") == true,
        "parse playable Monochrome recordings")
+let album: [String: Any] = ["musicResponsiveListItemRenderer": [
+    "flexColumns": [["musicResponsiveListItemFlexColumnRenderer": [
+        "text": ["runs": [["text": "Album title", "navigationEndpoint": ["browseEndpoint": ["browseId": "MPREb_test"]]]]]
+    ]]]
+]]
+let albums = Catalog.youtubeCollections(["contents": [album, album]], filter: .albums)
+verify(albums.count == 1 && albums.first?.id == "MPREb_test" && albums.first?.title == "Album title",
+       "read and deduplicate album search browse links")
+let video: [String: Any] = ["musicTwoRowItemRenderer": [
+    "title": ["runs": [["text": "Music video"]]],
+    "navigationEndpoint": ["watchEndpoint": ["videoId": "dQw4w9WgXcQ"]]
+]]
+verify(Catalog.youtubeTracks(["contents": [video]]).first?.title == "Music video", "read a video shelf's playable rows")
