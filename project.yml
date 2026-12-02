@@ -33,4 +33,16 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.mochyy.mochyios
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "1"
-    scheme: {}
+    scheme:
+      testTargets: [MochyUITests]
+  MochyUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: Mochy
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.mochyy.mochyios.uitests
+        GENERATE_INFOPLIST_FILE: "YES"
+        TEST_TARGET_NAME: Mochy

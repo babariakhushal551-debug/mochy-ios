@@ -1,0 +1,34 @@
+import XCTest
+
+final class MochyUITests: XCTestCase {
+    @MainActor
+    func testLaunchAndCreatePlaylist() {
+        let app = XCUIApplication()
+        app.launch()
+        XCTAssertTrue(app.navigationBars["Home"].waitForExistence(timeout: 20))
+
+        app.tabBars.buttons["Search"].tap()
+        XCTAssertTrue(app.navigationBars["Search"].exists)
+        XCTAssertTrue(app.searchFields.firstMatch.exists)
+
+        app.tabBars.buttons["Library"].tap()
+        XCTAssertTrue(app.navigationBars["Library"].exists)
+        app.buttons["New playlist"].tap()
+
+        let prompt = app.alerts["New playlist"]
+        XCTAssertTrue(prompt.waitForExistence(timeout: 8))
+        let name = prompt.textFields.firstMatch
+        name.tap()
+        let playlistName = "Test " + String(UUID().uuidString.prefix(8))
+        name.typeText(playlistName)
+        prompt.buttons["Create"].tap()
+        XCTAssertTrue(app.staticTexts[playlistName].waitForExistence(timeout: 10))
+
+        app.terminate()
+        app.launch()
+        app.tabBars.buttons["Library"].tap()
+        XCTAssertTrue(app.staticTexts[playlistName].waitForExistence(timeout: 10))
+        app.staticTexts[playlistName].tap()
+        XCTAssertTrue(app.navigationBars[playlistName].waitForExistence(timeout: 10))
+    }
+}

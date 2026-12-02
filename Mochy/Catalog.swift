@@ -59,8 +59,13 @@ enum Catalog {
         var request = URLRequest(url: url(endpoint, [.init(name: "prettyPrint", value: "false")]))
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue(agent, forHTTPHeaderField: "User-Agent")
-        request.setValue(base.absoluteString, forHTTPHeaderField: "Origin")
+        request.setValue(client == "IOS" ? "2" : "1", forHTTPHeaderField: "X-Goog-Api-Format-Version")
+        if client == "WEB_REMIX" {
+            request.setValue(base.absoluteString, forHTTPHeaderField: "Origin")
+            request.setValue(base.absoluteString + "/", forHTTPHeaderField: "Referer")
+        }
         request.setValue(id, forHTTPHeaderField: "X-Youtube-Client-Name")
         request.setValue(version, forHTTPHeaderField: "X-Youtube-Client-Version")
         var fields = body

@@ -33,3 +33,25 @@ jobs:
             build/Mochy.ipa
             build/Mochy.ipa.sha256
           if-no-files-found: error
+      - name: Verify launch and library persistence in the iPhone simulator
+        run: |
+          simulator="$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          runtimes = json.load(sys.stdin)["devices"]
+          iphones = [d for runtime, devices in runtimes.items() if ".iOS-" in runtime
+                     for d in devices if d["name"].startswith("iPhone") and d["isAvailable"]]
+          preferred = next((d for d in iphones if d["name"] == "iPhone 14"), None)
+          if not iphones:
+              raise SystemExit("No available iPhone simulator")
+          print((preferred or iphones[0])["udid"])
+          ')"
+          xcodebuild -quiet -project Mochy.xcodeproj -scheme Mochy \
+            -destination "platform=iOS Simulator,id=$simulator" \
+            -derivedDataPath build/SimulatorData -parallel-testing-enabled NO \
+            -resultBundlePath build/SimulatorTests.xcresult test
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Mochy-iOS-Simulator-Tests
+          path: build/SimulatorTests.xcresult
+          if-no-files-found: ignore
