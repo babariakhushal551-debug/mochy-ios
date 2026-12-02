@@ -12,8 +12,8 @@ xcodebuild -project Mochy.xcodeproj -scheme Mochy -configuration Release \
 
 app="$build_path/DerivedData/Build/Products/Release-iphoneos/Mochy.app"
 test -x "$app/Mochy"
-lipo -verify_arch arm64 "$app/Mochy"
-xcrun vtool -show-build "$app/Mochy" | grep -E 'platform IOS$'
+lipo "$app/Mochy" -verify_arch arm64
+xcrun vtool -show-build "$app/Mochy" | grep -E 'platform[[:space:]]+IOS[[:space:]]*$'
 test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")" = com.mochyy.mochyios
 
 package="$(mktemp -d "$build_path/package.XXXXXX")"
