@@ -74,9 +74,10 @@ enum PlaylistCSV {
             let ytid = cell(youtubeColumn).flatMap(youtubeID)
             let track: Track?
             if let title, !artist.isEmpty || ytid != nil {
-                let values = cell(secondsColumn)?.split(separator: ":").compactMap { Double($0) }
-                let length = cell(timeColumn).flatMap(Double.init).map { $0 / 1000 }
-                    ?? values?.reduce(0) { $0 * 60 + $1 }
+                let values: [Double]? = cell(secondsColumn)?.split(separator: ":").compactMap { Double($0) }
+                let milliseconds: Double? = cell(timeColumn).flatMap { Double($0) }
+                let seconds: Double? = values?.reduce(0.0) { $0 * 60.0 + $1 }
+                let length: Double? = milliseconds.map { $0 / 1000.0 } ?? seconds
                 let album = cell(albumColumn)
                 let localMatch = library.tracks.values.first {
                     $0.source == .local && $0.title.compare(title, options: .caseInsensitive) == .orderedSame
