@@ -16,10 +16,10 @@ enum ArtworkLoader {
         return URLSession(configuration: configuration)
     }()
 
-    static func image(for original: URL, pixels: Int) async -> UIImage? {
-        let key = "\(pixels)|\(original.absoluteString)" as NSString
+    static func image(for original: URL, pixels: Int, originalOnly: Bool = false) async -> UIImage? {
+        let key = "\(pixels)|\(originalOnly)|\(original.absoluteString)" as NSString
         if let cached = cache.object(forKey: key) { return cached }
-        var urls = ArtworkRenditions.candidates(original, pixels: pixels)
+        var urls = originalOnly ? [original] : ArtworkRenditions.candidates(original, pixels: pixels)
         if urls.count > 1, original.host == "i.ytimg.com", pixels >= 900 {
             let medium = ArtworkRenditions.candidates(original, pixels: 544)[0]
             if !urls.contains(medium) { urls.insert(medium, at: 1) }
@@ -66,11 +66,29 @@ struct RemoteArtwork<Placeholder: View>: View {
             } else { placeholder().transition(.opacity) }
         }
         .task(id: "\(pixels)|\(url?.absoluteString ?? "")") {
-            guard let url, let image = await ArtworkLoader.image(for: url, pixels: pixels), !Task.isCancelled else { return }
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.24)) {
-                loadedURL = url
-                loaded = image
+            guard let url else { return }
+            if pixels >= 900 && ArtworkRenditions.candidates(url, pixels: pixels).count > 1 {
+                await withTaskGroup(of: (Bool, UIImage?).self) { group in
+                    group.addTask { (true, await ArtworkLoader.image(for: url, pixels: pixels)) }
+                    group.addTask { (false, await ArtworkLoader.image(for: url, pixels: 380, originalOnly: true)) }
+                    for await (fullSize, image) in group {
+                        guard !Task.isCancelled else { break }
+                        if let image {
+                            display(image, url: url)
+                            if fullSize { group.cancelAll(); break }
+                        }
+                    }
+                }
+            } else if let image = await ArtworkLoader.image(for: url, pixels: pixels), !Task.isCancelled {
+                display(image, url: url)
             }
+        }
+    }
+
+    private func display(_ image: UIImage, url: URL) {
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.24)) {
+            loadedURL = url
+            loaded = image
         }
     }
 }
