@@ -157,13 +157,104 @@ enum Catalog {
     }
 
     static func radio(_ track: Track) async throws -> [Track] {
-        guard track.source == .youtube, let id = youtubeID(String(track.id.dropFirst(3))) else {
-            guard !track.artist.isEmpty else { return [] }
-            return try await search(track.artist, source: track.source == .saavn ? .saavn : .youtube)
-                .filter { $0.id != track.id }
+        try await station(track).tracks
+    }
+
+    // Adapted from Mochy's Android YouTubeQueue and InnerTube next-page handling.
+    static func station(_ track: Track, cursor: RadioCursor? = nil) async throws -> RadioPage {
+        if let cursor {
+            let response = try await nextResponse(cursor)
+            return radioPage(response, for: cursor)
         }
-        let root = try await musicRequest("next", body: ["videoId": id, "playlistId": "RDAMVM" + id, "isAudioOnly": true])
-        return radioTracks(root).filter { $0.id != track.id }
+        guard track.source == .youtube, let id = youtubeID(String(track.id.dropFirst(3))) else {
+            guard !track.artist.isEmpty else { return RadioPage(tracks: []) }
+            if let artist = try await youtubeArtist(for: track) {
+                return RadioPage(tracks: try await browsePage(artist).entries.compactMap(\.track).filter { $0.id != track.id })
+            }
+            return RadioPage(tracks: [])
+        }
+        let initial = RadioCursor(videoID: id, playlistID: "RDAMVM" + id)
+        for endpoint in [initial, RadioCursor(videoID: id, playlistID: nil)] {
+            try Task.checkCancellation()
+            guard let response = try? await nextResponse(endpoint) else { continue }
+            var page = radioPage(response, for: endpoint)
+            if let automix = automixCursor(response, seed: id),
+               let mix = try? await nextResponse(automix) {
+                let mixed = radioPage(mix, for: automix)
+                if mixed.tracks.count > page.tracks.count { page = mixed }
+            }
+            if !page.tracks.isEmpty { return page }
+            if let related = try? await relatedTracks(response), !related.isEmpty {
+                return RadioPage(tracks: related.filter { $0.id != track.id })
+            }
+        }
+        if let artist = try await youtubeArtist(for: track) {
+            return RadioPage(tracks: try await browsePage(artist).entries.compactMap(\.track).filter { $0.id != track.id })
+        }
+        return RadioPage(tracks: [])
+    }
+
+    static func related(to track: Track) async throws -> [Track] {
+        if track.source == .youtube, let id = youtubeID(String(track.id.dropFirst(3))),
+           let response = try? await nextResponse(RadioCursor(videoID: id, playlistID: nil)),
+           let tracks = try? await relatedTracks(response), !tracks.isEmpty {
+            return tracks.filter { $0.id != track.id }
+        }
+        return try await radio(track)
+    }
+
+    private static func youtubeArtist(for track: Track) async throws -> CatalogCollection? {
+        if let id = track.artistID {
+            return CatalogCollection(id: id, title: track.artist, detail: "", filter: .artists, artwork: nil)
+        }
+        guard let first = track.artist.split(separator: ",").first else { return nil }
+        let name = String(first).trimmingCharacters(in: .whitespacesAndNewlines)
+        let entries = try await find(name, filter: .artists)
+        return entries.compactMap { entry -> CatalogCollection? in
+            if case .collection(let collection) = entry,
+               collection.title.compare(name, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame {
+                return collection
+            }
+            return nil
+        }.first
+    }
+
+    private static func nextResponse(_ cursor: RadioCursor) async throws -> [String: Any] {
+        var body: [String: Any] = ["videoId": cursor.videoID, "isAudioOnly": true]
+        body["playlistId"] = cursor.playlistID
+        body["params"] = cursor.params
+        body["continuation"] = cursor.continuation
+        return try await musicRequest("next", body: body)
+    }
+
+    private static func relatedTracks(_ response: [String: Any]) async throws -> [Track] {
+        let endpoints = renderers(response, keys: ["tabRenderer"])
+            .compactMap { ($0["endpoint"] as? [String: Any])?["browseEndpoint"] as? [String: Any] }
+        guard let endpoint = endpoints.first(where: { ($0["browseId"] as? String)?.hasPrefix("MPTR") == true }),
+              let id = endpoint["browseId"] as? String else { return [] }
+        var body = ["browseId": id]
+        body["params"] = endpoint["params"] as? String
+        return youtubeTracks(try await musicRequest("browse", body: body))
+    }
+
+    private static func automixCursor(_ response: [String: Any], seed: String) -> RadioCursor? {
+        guard let mix = renderers(response, keys: ["automixPlaylistVideoRenderer"]).first,
+              let action = mix["navigationEndpoint"] as? [String: Any],
+              let endpoint = action["watchPlaylistEndpoint"] as? [String: Any],
+              let id = endpoint["playlistId"] as? String else { return nil }
+        return RadioCursor(videoID: seed, playlistID: id, params: endpoint["params"] as? String)
+    }
+
+    static func radioPage(_ root: [String: Any], for original: RadioCursor) -> RadioPage {
+        let panel = renderers(root, keys: ["playlistPanelRenderer", "playlistPanelContinuation"]).first
+        let data = panel?["continuations"] as? [[String: Any]] ?? []
+        let fields = data.first?["nextRadioContinuationData"] ?? data.first?["nextContinuationData"]
+        let token = (fields as? [String: Any])?["continuation"] as? String
+        var cursor = original
+        cursor.playlistID = panel?["playlistId"] as? String ?? cursor.playlistID
+        cursor.continuation = token == original.continuation ? nil : token
+        return RadioPage(tracks: radioTracks(root).filter { $0.id != "yt:" + original.videoID },
+                         cursor: cursor.continuation == nil ? nil : cursor)
     }
 
     static func monochromeTracks(_ root: [String: Any]) -> [Track] {
@@ -177,7 +268,7 @@ enum Catalog {
                          album: (item["albumTitle"] ?? item["releaseTitle"]) as? String,
                          duration: duration.map { $0 > 10_000 ? $0 / 1000 : $0 },
                          artwork: secureURL((item["artwork"] as? String).flatMap(URL.init(string:))),
-                         media: monochrome.appending(path: "track/\(id)"))
+                         media: monochrome.appending(path: "track/\(id)"), isrc: item["isrc"] as? String)
         }
     }
 
@@ -293,15 +384,18 @@ enum Catalog {
 
     static func radioTracks(_ root: [String: Any]) -> [Track] {
         var seen = Set<String>()
-        return renderers(root["contents"] ?? root, keys: ["playlistPanelVideoRenderer"]).compactMap { item in
+        let source = root["continuationContents"] ?? root["contents"] ?? root
+        return renderers(source, keys: ["playlistPanelVideoRenderer"]).compactMap { item in
             guard let raw = item["videoId"] as? String, let id = youtubeID(raw), seen.insert(id).inserted else { return nil }
             let title = displayText(item["title"])
             guard !title.isEmpty, item["unplayableText"] == nil else { return nil }
-            let artist = textRuns(item["longBylineText"] ?? item["shortBylineText"]).first?["text"] as? String ?? ""
+            let first = textRuns(item["longBylineText"] ?? item["shortBylineText"]).first
+            let artist = first?["text"] as? String ?? ""
+            let artistID = ((first?["navigationEndpoint"] as? [String: Any])?["browseEndpoint"] as? [String: Any])?["browseId"] as? String
             let image = (item["thumbnail"] as? [String: Any])?["thumbnails"] as? [[String: Any]]
             return Track(id: "yt:\(id)", source: .youtube, title: title, artist: artist,
                          duration: duration(displayText(item["lengthText"])),
-                         artwork: secureURL((image?.last?["url"] as? String).flatMap(URL.init(string:))))
+                         artwork: secureURL((image?.last?["url"] as? String).flatMap(URL.init(string:))), artistID: artistID)
         }
     }
 
@@ -380,39 +474,51 @@ enum Catalog {
             }
         }
         let artists = detail("UC")
-        let artist = artists.isEmpty ? details.first?["text"] as? String ?? "" : artists.joined(separator: ", ")
+        let artist = artists.isEmpty ? details.map { $0["text"] as? String ?? "" }
+            .first(where: { !$0.isEmpty && $0 != "Song" && $0 != "Video" && duration($0) == nil && !$0.contains(" · ") }) ?? ""
+            : artists.joined(separator: ", ")
+        let artistID: String? = details.lazy.compactMap { item in
+            let endpoint = item["navigationEndpoint"] as? [String: Any]
+            return (endpoint?["browseEndpoint"] as? [String: Any])?["browseId"] as? String
+        }.first(where: { $0.hasPrefix("UC") })
         let timeRuns = (item["fixedColumns"] as? [[String: Any]] ?? []).flatMap(runs) + details
         let time = timeRuns.compactMap { $0["text"] as? String }.compactMap(duration).last
         return Track(id: "yt:\(id)", source: .youtube, title: title, artist: artist,
-                     album: detail("MPRE").first, duration: time, artwork: artwork(item))
+                     album: detail("MPRE").first, duration: time, artwork: artwork(item), artistID: artistID)
     }
 
-    static func stream(for track: Track) async throws -> URL {
-        if let media = secureURL(track.media) { return media }
+    static func stream(for track: Track, excluding: Set<URL> = []) async throws -> URL {
+        if let media = secureURL(track.media), !excluding.contains(media) {
+            if track.source == .link { return media }
+            if await checkRange(media) { return media }
+        }
         if track.source == .youtube, let id = youtubeID(String(track.id.dropFirst(3))),
-           let stream = await youtubeStream(id) {
+           let stream = await youtubeStream(id, excluding: excluding) {
             return stream
         }
         try Task.checkCancellation()
-        if track.source == .youtube || track.source == .metadata, !track.artist.isEmpty {
-            if let stream = await matchingStream(track) { return stream }
+        if track.source != .link && track.source != .local, !track.artist.isEmpty {
+            if let stream = await matchingStream(track, excluding: excluding) { return stream }
         }
         try Task.checkCancellation()
         throw MusicError.noStream
     }
 
-    private static func matchingStream(_ track: Track) async -> URL? {
-        let query = "\(track.title) \(track.artist)"
-        let sources: [Source] = track.source == .metadata ? [.youtube, .saavn, .monochrome] : [.saavn, .monochrome]
+    private static func matchingStream(_ track: Track, excluding: Set<URL>) async -> URL? {
+        let firstArtist = track.artist.split(separator: ",").first.map(String.init) ?? track.artist
+        let query = "\(RecordingMatcher.core(track.title)) \(firstArtist)"
+        let sources: [Source] = [.youtube, .saavn, .monochrome]
         return await withTaskGroup(of: URL?.self) { group in
             for source in sources {
                 group.addTask {
                     guard let candidates = try? await search(query, source: source) else { return nil }
-                    for candidate in candidates.filter({ sameRecording($0, track) }).prefix(3) {
+                    let ranked = candidates.map { ($0, RecordingMatcher.score(track, $0)) }
+                        .filter { $0.0.id != track.id && $0.1 >= 0.7 }.sorted { $0.1 > $1.1 }
+                    for (candidate, _) in ranked.prefix(3) {
                         if Task.isCancelled { return nil }
                         if source == .youtube, let id = youtubeID(String(candidate.id.dropFirst(3))),
-                           let result = await youtubeStream(id) { return result }
-                        if let media = secureURL(candidate.media), await checkRange(media) { return media }
+                           let result = await youtubeStream(id, excluding: excluding) { return result }
+                        if let media = secureURL(candidate.media), !excluding.contains(media), await checkRange(media) { return media }
                     }
                     return nil
                 }
@@ -424,10 +530,15 @@ enum Catalog {
         }
     }
 
-    private static func youtubeStream(_ id: String) async -> URL? {
+    private static func youtubeStream(_ id: String, excluding: Set<URL>) async -> URL? {
         await withTaskGroup(of: URL?.self) { group in
-            group.addTask { await playerStream(id, vision: true) }
-            group.addTask { await playerStream(id, vision: false) }
+            group.addTask { await playerStream(id, device: .vision, excluding: excluding) }
+            group.addTask { await playerStream(id, device: .phone, excluding: excluding) }
+            group.addTask {
+                try? await Task.sleep(for: .milliseconds(300))
+                guard !Task.isCancelled else { return nil }
+                return await playerStream(id, device: .pad, excluding: excluding)
+            }
             for await result in group {
                 if let result { group.cancelAll(); return result }
             }
@@ -435,17 +546,33 @@ enum Catalog {
         }
     }
 
-    private static func playerStream(_ id: String, vision: Bool) async -> URL? {
-        let context = vision
-            ? ["deviceMake": "Apple", "deviceModel": "RealityDevice17,1", "osName": "visionOS",
-               "osVersion": "26.6.0.23O770", "clientScreen": "WATCH", "platform": "MOBILE"]
-            : ["deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "18.2.22C152"]
-        let agent = vision
-            ? "com.google.visionos.youtube/1.04 (RealityDevice17,1; U; CPU visionOS 26_6_0 like Mac OS X; US)"
-            : "com.google.ios.youtube/21.03.1 (iPhone16,2; U; CPU iOS 18_2 like Mac OS X;)"
+    private enum StreamDevice { case vision, phone, pad }
+
+    private static func playerStream(_ id: String, device: StreamDevice, excluding: Set<URL>) async -> URL? {
+        let vision = device == .vision
+        let version: String
+        let agent: String
+        var context = ["deviceMake": "Apple"]
+        switch device {
+        case .vision:
+            version = "1.04"
+            agent = "com.google.visionos.youtube/1.04 (RealityDevice17,1; U; CPU visionOS 26_6_0 like Mac OS X; US)"
+            context.merge(["deviceModel": "RealityDevice17,1", "osName": "visionOS", "osVersion": "26.6.0.23O770",
+                           "clientScreen": "WATCH", "platform": "MOBILE"], uniquingKeysWith: { _, new in new })
+        case .phone:
+            version = "21.03.1"
+            agent = "com.google.ios.youtube/21.03.1 (iPhone16,2; U; CPU iOS 18_2 like Mac OS X;)"
+            context.merge(["deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "18.2.22C152"],
+                          uniquingKeysWith: { _, new in new })
+        case .pad:
+            version = "21.03.3"
+            agent = "com.google.ios.youtube/21.03.3 (iPad7,6; U; CPU iPadOS 17_7_10 like Mac OS X; en-US)"
+            context.merge(["deviceModel": "iPad7,6", "osName": "iPadOS", "osVersion": "17.7.10.21H450"],
+                          uniquingKeysWith: { _, new in new })
+        }
         let response = try? await innerTube(
             youtube, endpoint: "player", client: vision ? "VISIONOS" : "IOS",
-            version: vision ? "1.04" : "21.03.1", id: vision ? "101" : "5",
+            version: version, id: vision ? "101" : "5",
             agent: agent, platform: context, body: ["videoId": id]
         )
         guard let stream = response?["streamingData"] as? [String: Any] else { return nil }
@@ -455,13 +582,15 @@ enum Catalog {
         for format in formats {
             if Task.isCancelled { return nil }
             let length = string(format["contentLength"]).flatMap(Int.init) ?? 0
-            if let url = streamURL(format), await checkRange(url, start: max(0, length - 32)) { return url }
+            if let url = streamURL(format), !excluding.contains(url),
+               await checkRange(url, start: max(0, length - 32)) { return url }
         }
-        if let hls = stream["hlsManifestUrl"] as? String, let url = secureURL(URL(string: hls)), await checkRange(url) {
+        if let hls = stream["hlsManifestUrl"] as? String, let url = secureURL(URL(string: hls)),
+           !excluding.contains(url), await checkRange(url) {
             return url
         }
         for format in (stream["formats"] as? [[String: Any]] ?? []).prefix(2) {
-            if let url = streamURL(format), await checkRange(url) { return url }
+            if let url = streamURL(format), !excluding.contains(url), await checkRange(url) { return url }
         }
         return nil
     }
@@ -497,24 +626,6 @@ enum Catalog {
         } catch MusicError.badResponse(404) {
             return nil
         }
-    }
-
-    private static func sameRecording(_ candidate: Track, _ target: Track) -> Bool {
-        func normalize(_ value: String) -> String {
-            value.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil)
-                .components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }.joined(separator: " ")
-        }
-        func core(_ title: String) -> String {
-            normalize(title.replacingOccurrences(of: #"(?i)\s*[\[(](?:from\s|official\s|audio\b|lyrics\b)[^\])]*[\])]"#,
-                                                  with: "", options: .regularExpression))
-        }
-        let title = core(target.title)
-        guard !title.isEmpty, core(candidate.title) == title else { return false }
-        let candidateArtists = " " + normalize(candidate.artist) + " "
-        let artists = target.artist.split(separator: ",").map { normalize(String($0)) }.filter { !$0.isEmpty }
-        guard artists.contains(where: { candidateArtists.contains(" " + $0 + " ") }) else { return false }
-        if let left = candidate.duration, let right = target.duration, abs(left - right) > 8 { return false }
-        return true
     }
 
     private static func streamURL(_ item: [String: Any]) -> URL? {

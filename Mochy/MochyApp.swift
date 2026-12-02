@@ -44,14 +44,31 @@ struct MochyHome: View {
 
     var body: some View {
         TabView(selection: $tab) {
-            NavigationStack { DiscoveryScreen { tab = 1 }.safeAreaInset(edge: .bottom, spacing: 0) { miniPlayer } }
+            NavigationStack { DiscoveryScreen { tab = 1 }.toolbar(.hidden, for: .tabBar) }
                 .tabItem { Label("Home", systemImage: "house") }.tag(0)
-            NavigationStack { SearchScreen().safeAreaInset(edge: .bottom, spacing: 0) { miniPlayer } }
+            NavigationStack { SearchScreen().toolbar(.hidden, for: .tabBar) }
                 .tabItem { Label("Search", systemImage: "magnifyingglass") }.tag(1)
-            NavigationStack { LibraryScreen().toolbar { importMenu }.safeAreaInset(edge: .bottom, spacing: 0) { miniPlayer } }
-                .tabItem { Label("Library", systemImage: "music.note.house") }.tag(2)
-            NavigationStack { SettingsScreen(exportLibrary: exportLibrary).safeAreaInset(edge: .bottom, spacing: 0) { miniPlayer } }
+            NavigationStack { LibraryScreen().toolbar { importMenu }.toolbar(.hidden, for: .tabBar) }
+                .tabItem { Label("Library", systemImage: "rectangle.stack") }.tag(2)
+            NavigationStack { SettingsScreen(exportLibrary: exportLibrary).toolbar(.hidden, for: .tabBar) }
                 .tabItem { Label("Profile", systemImage: "person.crop.circle") }.tag(3)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 7) {
+                miniPlayer
+                HStack(spacing: 5) {
+                    tabButton("Home", icon: tab == 0 ? "house.fill" : "house", index: 0)
+                    tabButton("Search", icon: "magnifyingglass", index: 1)
+                    tabButton("Library", icon: tab == 2 ? "rectangle.stack.fill" : "rectangle.stack", index: 2)
+                    tabButton("Profile", icon: tab == 3 ? "person.crop.circle.fill" : "person.crop.circle", index: 3)
+                }
+                .padding(.horizontal, 7).padding(.vertical, 5)
+                .background(.ultraThickMaterial, in: Capsule())
+                .overlay { Capsule().strokeBorder(.primary.opacity(0.075)) }
+                .padding(.horizontal, 14)
+            }
+            .padding(.top, 6).padding(.bottom, 3)
+            .background(.bar)
         }
         .fullScreenCover(isPresented: $showPlayer) { NowPlayingScreen() }
         .fileImporter(isPresented: $showFiles, allowedContentTypes: [.audio, .commaSeparatedText], allowsMultipleSelection: true) { result in
@@ -79,6 +96,22 @@ struct MochyHome: View {
             else if url.scheme == "mochy-ios", let value = URLComponents(url: url, resolvingAgainstBaseURL: false)?
                 .queryItems?.first(where: { $0.name == "url" })?.value { openLink(value) }
         }
+    }
+
+    private func tabButton(_ title: String, icon: String, index: Int) -> some View {
+        Button {
+            tab = index
+        } label: {
+            Image(systemName: icon)
+                .font(.system(size: 21, weight: tab == index ? .semibold : .regular))
+                .frame(maxWidth: .infinity, minHeight: 43)
+                .background(tab == index ? Color.primary.opacity(0.12) : .clear, in: Capsule())
+                .foregroundStyle(tab == index ? .primary : .secondary)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityIdentifier("tab-\(title.lowercased())")
+        .accessibilityAddTraits(tab == index ? .isSelected : [])
     }
 
     @ViewBuilder private var miniPlayer: some View {
@@ -110,6 +143,11 @@ struct MochyHome: View {
                 }
                 .padding(7)
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 15))
+                .overlay { RoundedRectangle(cornerRadius: 15).strokeBorder(.primary.opacity(0.07)) }
+                .simultaneousGesture(DragGesture(minimumDistance: 38).onEnded { gesture in
+                    if gesture.translation.width < -45 { player.next() }
+                    else if gesture.translation.width > 45 { player.previous() }
+                })
                 .accessibilityIdentifier("miniplayer")
                 .padding(.horizontal, 12)
                 .padding(.bottom, 3)
@@ -148,7 +186,7 @@ struct MochyHome: View {
             let track = library.data.tracks["yt:\(id)"]
                 ?? Track(id: "yt:\(id)", source: .youtube, title: "YouTube Music", artist: "",
                          artwork: URL(string: "https://i.ytimg.com/vi/\(id)/hqdefault.jpg"))
-            player.start(track)
+            player.startRadio(track)
         } else if let url = secureURL(URL(string: value.trimmingCharacters(in: .whitespacesAndNewlines))) {
             player.start(Track(id: "url:\(url.absoluteString)", source: .link,
                                title: url.deletingPathExtension().lastPathComponent.nonEmpty ?? url.host ?? "Audio",
@@ -212,11 +250,12 @@ struct TrackRow: View {
     @EnvironmentObject private var player: Player
     let track: Track
     var context: [Track] = []
+    var radio = false
     var removeFromPlaylist: (() -> Void)? = nil
 
     var body: some View {
         HStack(spacing: 10) {
-            Button { player.start(track, in: context) } label: {
+            Button { if radio { player.startRadio(track) } else { player.start(track, in: context) } } label: {
                 HStack(spacing: 11) {
                     Cover(track: track, size: 46)
                     VStack(alignment: .leading, spacing: 3) {
@@ -232,6 +271,13 @@ struct TrackRow: View {
                 Button("Add to queue", systemImage: "text.append") { player.append(track) }
                 if track.source == .youtube || track.source == .saavn {
                     Button("Start radio", systemImage: "dot.radiowaves.left.and.right") { player.startRadio(track) }
+                    Button("Don’t recommend this song", systemImage: "hand.thumbsdown") {
+                        library.change {
+                            var hidden = $0.hiddenTracks ?? []
+                            hidden.insert(track.id)
+                            $0.hiddenTracks = hidden
+                        }
+                    }
                 }
                 Button(library.data.liked.contains(track.id) ? "Unlike" : "Like", systemImage: "heart") {
                     library.change { $0.like(track) }

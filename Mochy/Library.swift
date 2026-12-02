@@ -45,10 +45,10 @@ final class Library: ObservableObject {
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
-    func playableURL(_ track: Track) async throws -> URL {
-        if let url = fileURL(track.filename ?? data.downloads[track.id]) { return url }
+    func playableURL(_ track: Track, excluding: Set<URL> = []) async throws -> URL {
+        if let url = fileURL(track.filename ?? data.downloads[track.id]), !excluding.contains(url) { return url }
         if track.source == .local { throw MusicError.missingFile }
-        return try await Catalog.stream(for: track)
+        return try await Catalog.stream(for: track, excluding: excluding)
     }
 
     func importDocument(_ url: URL) async throws {

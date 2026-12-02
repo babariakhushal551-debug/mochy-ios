@@ -8,12 +8,12 @@ final class MochyUITests: XCTestCase {
         XCTAssertTrue(app.buttons["For you"].waitForExistence(timeout: 20))
         XCTAssertTrue(app.buttons["Explore"].exists)
 
-        app.tabBars.buttons["Search"].tap()
+        app.buttons["tab-search"].tap()
         XCTAssertTrue(app.navigationBars["Search"].exists)
         XCTAssertTrue(app.searchFields.firstMatch.exists)
         XCTAssertFalse(app.buttons["Source"].exists)
 
-        app.tabBars.buttons["Library"].tap()
+        app.buttons["tab-library"].tap()
         XCTAssertTrue(app.navigationBars["Library"].exists)
         app.buttons["New playlist"].tap()
 
@@ -28,7 +28,7 @@ final class MochyUITests: XCTestCase {
 
         app.terminate()
         app.launch()
-        app.tabBars.buttons["Library"].tap()
+        app.buttons["tab-library"].tap()
         XCTAssertTrue(app.staticTexts[playlistName].waitForExistence(timeout: 10))
         app.staticTexts[playlistName].tap()
         XCTAssertTrue(app.navigationBars[playlistName].waitForExistence(timeout: 10))

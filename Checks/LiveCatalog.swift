@@ -18,8 +18,15 @@ struct LiveCatalogChecks {
         guard let track = result.compactMap(\.track).first(where: { $0.id == "yt:dQw4w9WgXcQ" }) else {
             throw MusicError.invalidData
         }
-        let station = try await Catalog.radio(track)
-        guard !station.isEmpty else { throw MusicError.invalidData }
+        let station = try await Catalog.station(track)
+        guard !station.tracks.isEmpty, !station.tracks.contains(where: { $0.id == track.id }) else {
+            throw MusicError.invalidData
+        }
+        if let cursor = station.cursor {
+            let continued = try await Catalog.station(track, cursor: cursor)
+            guard !continued.tracks.isEmpty else { throw MusicError.invalidData }
+            print("LIVE PASS loaded a subsequent page of the same station")
+        }
         print("LIVE PASS unified search and radio")
 
         let stream = try await Catalog.stream(for: track)

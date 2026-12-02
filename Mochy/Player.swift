@@ -32,6 +32,13 @@ final class Player: ObservableObject {
     private let library: Library
     private var request: Task<Void, Never>?
     private var radioTask: Task<Void, Never>?
+    private var stationSeed: Track?
+    private var stationCursor: RadioCursor?
+    private var advanceAfterRadio = false
+    private var failedSources: Set<URL> = []
+    private var currentSource: URL?
+    private var automaticStart = false
+    private var radioFailures = 0
     private var artworkTask: Task<Void, Never>?
     private var sleepTask: Task<Void, Never>?
     private var artwork: UIImage?
@@ -53,6 +60,8 @@ final class Player: ObservableObject {
         for id in library.data.queue {
             if let track = library.data.tracks[id] { queue.append(track) }
         }
+        stationSeed = library.data.stationSeed.flatMap { library.data.tracks[$0] }
+        stationCursor = library.data.stationCursor
         if let index = library.data.currentIndex, queue.indices.contains(index) {
             self.index = index
             position = max(0, library.data.position)
@@ -76,6 +85,9 @@ final class Player: ObservableObject {
     }
 
     func start(_ track: Track, in tracks: [Track] = []) {
+        stationSeed = nil
+        stationCursor = nil
+        radioFailures = 0
         queue = tracks.isEmpty ? [track] : tracks
         if let first = queue.firstIndex(where: { $0.id == track.id }) { index = first }
         else { queue.insert(track, at: 0); index = 0 }
@@ -85,6 +97,8 @@ final class Player: ObservableObject {
 
     func startRadio(_ track: Track) {
         start(track)
+        stationSeed = track
+        checkpoint()
         requestRadio(advance: false)
     }
 
@@ -116,6 +130,7 @@ final class Player: ObservableObject {
 
     func select(_ index: Int) {
         guard queue.indices.contains(index) else { return }
+        recordSkipIfNeeded()
         self.index = index
         shuffledBack = []
         loadCurrent()
@@ -123,24 +138,25 @@ final class Player: ObservableObject {
 
     func next(automatic: Bool = false) {
         guard let index else { return }
+        if !automatic { recordSkipIfNeeded() }
         if automatic && repeatMode == .one { seek(0); resume(); return }
         if shuffle && queue.count > 1 {
             let pool = queue.indices.filter { $0 != index && !shuffledBack.contains($0) }
             if let next = pool.randomElement() {
                 shuffledBack.append(index)
                 self.index = next
-                loadCurrent()
+                loadCurrent(automatic: automatic)
                 return
             }
             if repeatMode == .all {
                 shuffledBack = [index]
                 self.index = queue.indices.filter { $0 != index }.randomElement()
-                loadCurrent()
+                loadCurrent(automatic: automatic)
             } else if !requestRadio(advance: true), automatic { finishQueue() }
             return
         }
-        if queue.indices.contains(index + 1) { self.index = index + 1; loadCurrent() }
-        else if repeatMode == .all { self.index = 0; loadCurrent() }
+        if queue.indices.contains(index + 1) { self.index = index + 1; loadCurrent(automatic: automatic) }
+        else if repeatMode == .all { self.index = 0; loadCurrent(automatic: automatic) }
         else if !requestRadio(advance: true), automatic { finishQueue() }
     }
 
@@ -148,21 +164,37 @@ final class Player: ObservableObject {
     private func requestRadio(advance: Bool) -> Bool {
         guard (!advance || autoplay), let seed = track, seed.source != .local else { return false }
         if radioTask != nil {
-            if !advance { return true }
-            radioTask?.cancel()
+            if advance { advanceAfterRadio = true; loading = true }
+            return true
         }
+        if stationSeed == nil || (advance && stationCursor == nil && queue.count > 1) { stationSeed = seed }
+        guard let stationSeed else { return false }
+        let cursor = stationCursor
         let token = generation
+        advanceAfterRadio = advance
         if advance { loading = true }
         radioTask = Task {
-            let fetched = try? await Catalog.radio(seed)
+            var nextCursor = cursor
+            var nextTracks: [Track] = []
+            for _ in 0..<3 {
+                guard !Task.isCancelled else { return }
+                guard let page = try? await Catalog.station(stationSeed, cursor: nextCursor) else { break }
+                nextCursor = page.cursor
+                nextTracks = ListeningTaste(library.data).station(page.tracks, after: queue, limit: 50)
+                if !nextTracks.isEmpty || nextCursor == nil { break }
+            }
             guard token == generation, !Task.isCancelled else { return }
             radioTask = nil
-            let existing = Set(queue.map(\.id))
-            let nextTracks = (fetched ?? []).filter { !existing.contains($0.id) }
+            stationCursor = nextCursor
+            let advance = advanceAfterRadio
+            advanceAfterRadio = false
             if !nextTracks.isEmpty {
                 let nextIndex = queue.count
                 queue.append(contentsOf: nextTracks)
-                if advance { index = nextIndex; loadCurrent() }
+                if advance {
+                    index = nextIndex
+                    loadCurrent(automatic: true)
+                }
                 else { checkpoint() }
             } else if advance {
                 loading = false
@@ -188,9 +220,8 @@ final class Player: ObservableObject {
     func toggle() { wantsPlay ? pause() : resume() }
 
     func pause() {
-        if radioTask != nil {
-            radioTask?.cancel()
-            radioTask = nil
+        if advanceAfterRadio {
+            advanceAfterRadio = false
             if engine.currentItem != nil { loading = false }
         }
         wantsPlay = false
@@ -240,6 +271,8 @@ final class Player: ObservableObject {
             $0.queue = queue.map(\.id)
             $0.currentIndex = index
             $0.position = position.isFinite ? position : 0
+            $0.stationSeed = stationSeed?.id
+            $0.stationCursor = stationCursor
         }
     }
 
@@ -249,10 +282,11 @@ final class Player: ObservableObject {
         try audio.setActive(true)
     }
 
-    private func loadCurrent(startAt: Double = 0, autoPlay: Bool = true) {
+    private func loadCurrent(startAt: Double = 0, autoPlay: Bool = true, automatic: Bool = false) {
         request?.cancel()
         radioTask?.cancel()
         radioTask = nil
+        advanceAfterRadio = false
         artworkTask?.cancel()
         generation = UUID()
         let token = generation
@@ -263,6 +297,9 @@ final class Player: ObservableObject {
         playing = false
         loading = false
         didLogTrack = false
+        automaticStart = automatic
+        currentSource = nil
+        failedSources = []
         error = nil
         artwork = nil
         position = startAt
@@ -271,20 +308,37 @@ final class Player: ObservableObject {
         updateNowPlaying()
         guard let track else { wantsPlay = false; return }
         loading = true
+        resolve(track, token: token)
+        if let index, stationCursor != nil, queue.count - index <= 4, autoplay { requestRadio(advance: false) }
+        if let local = track.filename.flatMap({ library.fileURL($0 + ".cover") }) {
+            artwork = UIImage(contentsOfFile: local.path)
+            updateNowPlaying()
+        } else if let url = track.artwork {
+            artworkTask = Task {
+                guard let (data, _) = try? await URLSession.shared.data(from: url),
+                      token == generation, !Task.isCancelled else { return }
+                artwork = UIImage(data: data)
+                updateNowPlaying()
+            }
+        }
+    }
+
+    private func resolve(_ track: Track, token: UUID) {
         request = Task {
             do {
-                let url = try await library.playableURL(track)
+                let url = try await library.playableURL(track, excluding: failedSources)
                 guard token == generation, !Task.isCancelled else { return }
+                currentSource = url
                 let item = AVPlayerItem(url: url)
                 status = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
                     Task { @MainActor in
-                        guard let self, token == self.generation else { return }
+                        guard let self, token == self.generation, self.engine.currentItem === item else { return }
                         if item.status == .readyToPlay {
                             self.loading = false
                             if item.duration.seconds.isFinite { self.duration = item.duration.seconds }
                             self.updateNowPlaying()
                         } else if item.status == .failed {
-                            self.fail(item.error ?? MusicError.noStream)
+                            self.retryStream(item.error ?? MusicError.noStream)
                         }
                     }
                 }
@@ -299,19 +353,40 @@ final class Player: ObservableObject {
                 }
             } catch {
                 guard token == generation, !Task.isCancelled else { return }
-                fail(error)
+                finishFailure(error)
             }
         }
-        if let local = track.filename.flatMap({ library.fileURL($0 + ".cover") }) {
-            artwork = UIImage(contentsOfFile: local.path)
-            updateNowPlaying()
-        } else if let url = track.artwork {
-            artworkTask = Task {
-                guard let (data, _) = try? await URLSession.shared.data(from: url),
-                      token == generation, !Task.isCancelled else { return }
-                artwork = UIImage(data: data)
-                updateNowPlaying()
-            }
+    }
+
+    private func retryStream(_ error: Error) {
+        guard let track, let source = currentSource, failedSources.count < 3,
+              track.source != .local && track.source != .link else { finishFailure(error); return }
+        currentSource = nil
+        failedSources.insert(source)
+        request?.cancel()
+        status = nil
+        engine.replaceCurrentItem(with: nil)
+        loading = true
+        resolve(track, token: generation)
+    }
+
+    private func finishFailure(_ error: Error) {
+        if automaticStart && wantsPlay && radioFailures < 3, let index, queue.indices.contains(index + 1) {
+            radioFailures += 1
+            self.index = index + 1
+            loadCurrent(automatic: true)
+        } else {
+            fail(error)
+        }
+    }
+
+    private func recordSkipIfNeeded() {
+        guard let track, wantsPlay, position >= 1, position < 25,
+              duration <= 0 || position < duration * 0.35 else { return }
+        library.change {
+            var skips = $0.skips ?? []
+            skips.append(ListeningSkip(trackID: track.id, artist: track.artist, date: Date()))
+            $0.skips = Array(skips.suffix(200))
         }
     }
 
@@ -329,6 +404,7 @@ final class Player: ObservableObject {
         position = max(0, time.seconds)
         if let limit = sleepUntil, Date() >= limit { pause(); setSleepTimer(nil) }
         if let track, playing, !didLogTrack, position > 1 {
+            radioFailures = 0
             didLogTrack = true
             library.change {
                 $0.tracks[track.id] = track
@@ -365,7 +441,7 @@ final class Player: ObservableObject {
         notices.append(center.addObserver(forName: .AVPlayerItemFailedToPlayToEndTime, object: nil, queue: .main) { [weak self] notice in
             Task { @MainActor in
                 guard let self, notice.object as? AVPlayerItem === self.engine.currentItem else { return }
-                self.fail(notice.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error ?? MusicError.noStream)
+                self.retryStream(notice.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error ?? MusicError.noStream)
             }
         })
         notices.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] notice in

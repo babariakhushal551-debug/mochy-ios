@@ -8,7 +8,7 @@ struct DiscoveryScreen: View {
     @AppStorage("discovery.cache.v1") private var cache = Data()
     @State private var home: [CatalogShelf] = []
     @State private var explore: [CatalogShelf] = []
-    @State private var related: [Track] = []
+    @State private var picked: [CatalogShelf] = []
     @State private var exploring = false
     @State private var loading = false
     @State private var loaded = false
@@ -27,9 +27,8 @@ struct DiscoveryScreen: View {
                 if let hero { featured(hero) }
                 if !exploring {
                     if !recent.isEmpty { CatalogRail(title: "Recently played", entries: recent.map(CatalogEntry.track)) }
-                    if !related.isEmpty {
-                        CatalogRail(title: "Because you listened to \(recent.first?.artist.nonEmpty ?? "this")",
-                                    entries: related.map(CatalogEntry.track))
+                    ForEach(picked) { shelf in
+                        CatalogRail(title: shelf.title, entries: shelf.entries)
                     }
                 }
                 ForEach(Array(visibleShelves.enumerated()), id: \.offset) { _, shelf in
@@ -63,11 +62,8 @@ struct DiscoveryScreen: View {
         .task {
             if !loaded { await reload() }
         }
-        .task(id: recent.first?.artist) {
-            guard let seed = recent.first else { related = []; return }
-            if let updates = try? await Catalog.radio(seed), !Task.isCancelled {
-                related = Array(updates.prefix(12))
-            }
+        .task(id: seeds.map(\.id)) {
+            await loadPicks(seeds)
         }
     }
 
@@ -78,8 +74,10 @@ struct DiscoveryScreen: View {
     }
 
     private var hero: CatalogEntry? {
-        visibleShelves.lazy.flatMap(\.entries).first(where: { $0.artwork != nil })
+        ((!exploring ? picked : []) + visibleShelves).lazy.flatMap(\.entries).first(where: { $0.artwork != nil })
     }
+
+    private var seeds: [Track] { ListeningTaste(library.data).seeds(in: library.data) }
 
     private var recent: [Track] {
         var seen = Set<String>()
@@ -88,7 +86,7 @@ struct DiscoveryScreen: View {
     }
 
     private func featured(_ entry: CatalogEntry) -> some View {
-        CatalogEntryAction(entry: entry, tracks: visibleShelves.first?.entries.compactMap(\.track) ?? []) {
+        CatalogEntryAction(entry: entry) {
             GeometryReader { geometry in
                 CatalogArtwork(url: entry.artwork, artist: false)
                     .frame(width: geometry.size.width, height: geometry.size.height)
@@ -111,6 +109,27 @@ struct DiscoveryScreen: View {
             .frame(height: 290)
             .clipShape(RoundedRectangle(cornerRadius: 22))
             .padding(.horizontal, 20)
+        }
+    }
+
+    private func loadPicks(_ seeds: [Track]) async {
+        let taste = ListeningTaste(library.data)
+        let fetched = await withTaskGroup(of: (Int, [Track]).self) { group in
+            for (index, seed) in seeds.enumerated() {
+                group.addTask { (index, (try? await Catalog.related(to: seed)) ?? []) }
+            }
+            var rows: [(Int, [Track])] = []
+            for await row in group { rows.append(row) }
+            return rows.sorted { $0.0 < $1.0 }
+        }
+        guard !Task.isCancelled else { return }
+        var shown: [Track] = []
+        picked = fetched.compactMap { index, candidates in
+            let songs = taste.station(candidates, after: shown + seeds, limit: 10)
+            guard songs.count >= 4 else { return nil }
+            shown.append(contentsOf: songs)
+            return CatalogShelf(id: index, title: "Because you played \(seeds[index].title)",
+                               entries: songs.map(CatalogEntry.track))
         }
     }
 
@@ -171,13 +190,12 @@ struct CatalogArtwork: View {
 struct CatalogEntryAction<LabelContent: View>: View {
     @EnvironmentObject private var player: Player
     let entry: CatalogEntry
-    var tracks: [Track] = []
     @ViewBuilder let label: () -> LabelContent
 
     var body: some View {
         switch entry {
         case .track(let track):
-            Button { player.start(track, in: tracks) } label: { label() }.buttonStyle(.plain)
+            Button { player.startRadio(track) } label: { label() }.buttonStyle(.plain)
         case .collection(let collection):
             NavigationLink { CollectionScreen(collection: collection) } label: { label() }.buttonStyle(.plain)
         }
@@ -193,7 +211,7 @@ struct CatalogRail: View {
             if !title.isEmpty {
                 NavigationLink {
                     List {
-                        ForEach(entries) { CatalogEntryRow(entry: $0, tracks: tracks) }
+                        ForEach(entries) { CatalogEntryRow(entry: $0, tracks: []) }
                     }.navigationTitle(title)
                 } label: {
                     HStack {
@@ -205,7 +223,7 @@ struct CatalogRail: View {
             ScrollView(.horizontal) {
                 LazyHStack(alignment: .top, spacing: 13) {
                     ForEach(entries.prefix(16)) { entry in
-                        CatalogEntryAction(entry: entry, tracks: tracks) {
+                        CatalogEntryAction(entry: entry) {
                             VStack(alignment: .leading, spacing: 5) {
                                 CatalogArtwork(url: entry.artwork, artist: entry.isArtist)
                                     .frame(width: 138, height: 138)
@@ -222,17 +240,17 @@ struct CatalogRail: View {
         }
     }
 
-    private var tracks: [Track] { entries.compactMap(\.track) }
 }
 
 struct CatalogEntryRow: View {
     let entry: CatalogEntry
     let tracks: [Track]
+    var radio = true
 
     var body: some View {
         switch entry {
         case .track(let track):
-            TrackRow(track: track, context: tracks)
+            TrackRow(track: track, context: tracks, radio: radio)
         case .collection(let collection):
             NavigationLink { CollectionScreen(collection: collection) } label: {
                 HStack(spacing: 12) {

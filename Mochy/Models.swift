@@ -20,6 +20,8 @@ struct Track: Codable, Hashable, Identifiable {
     var artwork: URL? = nil
     var media: URL? = nil
     var filename: String? = nil
+    var artistID: String? = nil
+    var isrc: String? = nil
 
     var subtitle: String {
         [artist.isEmpty ? nil : artist, album].compactMap { $0 }.joined(separator: " · ")
@@ -127,6 +129,24 @@ struct Played: Codable, Identifiable {
     let date: Date
 }
 
+struct ListeningSkip: Codable {
+    let trackID: String
+    let artist: String
+    let date: Date
+}
+
+struct RadioCursor: Codable, Equatable {
+    let videoID: String
+    var playlistID: String?
+    var params: String? = nil
+    var continuation: String? = nil
+}
+
+struct RadioPage {
+    var tracks: [Track]
+    var cursor: RadioCursor?
+}
+
 struct LibraryData: Codable {
     var tracks: [String: Track] = [:]
     var saved: [String] = []
@@ -138,6 +158,10 @@ struct LibraryData: Codable {
     var queue: [String] = []
     var currentIndex: Int? = nil
     var position: Double = 0
+    var stationSeed: String? = nil
+    var stationCursor: RadioCursor? = nil
+    var skips: [ListeningSkip]? = nil
+    var hiddenTracks: Set<String>? = nil
 
     mutating func save(_ track: Track) {
         tracks[track.id] = track
@@ -148,6 +172,144 @@ struct LibraryData: Codable {
         tracks[track.id] = track
         if liked.contains(track.id) { liked.removeAll { $0 == track.id } }
         else { liked.insert(track.id, at: 0) }
+    }
+}
+
+// The Android HomeRecommender's recent-listening decay, skip window and artist diversity,
+// applied to the tracks a Mochy station supplies.
+struct ListeningTaste {
+    private var likes: Set<String>
+    private var artists: [String: Double] = [:]
+    private var latestPlay: [String: Double] = [:]
+    private var songScores: [String: Double] = [:]
+    private var hidden: Set<String>
+    private var skipped: Set<String> = []
+    private var avoidedArtists: Set<String> = []
+
+    init(_ library: LibraryData, now: Date = Date()) {
+        likes = Set(library.liked)
+        hidden = library.hiddenTracks ?? []
+        for play in library.history.prefix(1200) {
+            let age = max(0, now.timeIntervalSince(play.date) / 86_400)
+            guard age <= 90 else { continue }
+            let weight = exp(-age / 14)
+            latestPlay[play.trackID] = min(latestPlay[play.trackID] ?? age, age)
+            songScores[play.trackID, default: 0] += weight
+            if let track = library.tracks[play.trackID] {
+                artists[Self.artist(track.artist), default: 0] += weight
+            }
+        }
+        for id in library.liked.prefix(50) {
+            songScores[id, default: 0] += 1.5
+            if let track = library.tracks[id] { artists[Self.artist(track.artist), default: 0] += 1.5 }
+        }
+        var skipsByArtist: [String: Int] = [:]
+        for skip in library.skips ?? [] where now.timeIntervalSince(skip.date) < 14 * 86_400 {
+            skipped.insert(skip.trackID)
+            let artist = Self.artist(skip.artist)
+            if !artist.isEmpty { skipsByArtist[artist, default: 0] += 1 }
+        }
+        avoidedArtists = Set(skipsByArtist.filter { $0.value >= 3 }.keys)
+    }
+
+    func seeds(in library: LibraryData, limit: Int = 3) -> [Track] {
+        var seen = Set<String>()
+        return songScores.sorted {
+            $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value
+        }.compactMap { library.tracks[$0.key] }.filter {
+            $0.source == .youtube && allowed($0) && seen.insert(Self.artist($0.artist)).inserted
+        }.prefix(limit).map { $0 }
+    }
+
+    func station(_ candidates: [Track], after existing: [Track], limit: Int = 25) -> [Track] {
+        var seen = Set(existing.map(\.id))
+        var recentArtists = existing.suffix(3).map { Self.artist($0.artist) }.filter { !$0.isEmpty }
+        var pool = candidates.enumerated().filter { allowed($0.element) && seen.insert($0.element.id).inserted }
+        var result: [Track] = []
+        while !pool.isEmpty && result.count < limit {
+            let best = pool.indices.max {
+                score(pool[$0], recent: recentArtists) < score(pool[$1], recent: recentArtists)
+            } ?? pool.startIndex
+            let chosen = pool.remove(at: best).element
+            result.append(chosen)
+            let name = Self.artist(chosen.artist)
+            if !name.isEmpty { recentArtists.append(name) }
+            if recentArtists.count > 3 { recentArtists.removeFirst() }
+        }
+        return result
+    }
+
+    private func allowed(_ track: Track) -> Bool {
+        !hidden.contains(track.id) && !skipped.contains(track.id) && !avoidedArtists.contains(Self.artist(track.artist))
+    }
+
+    private func score(_ candidate: (offset: Int, element: Track), recent: [String]) -> Double {
+        let track = candidate.element
+        let name = Self.artist(track.artist)
+        let historyBoost = min(artists[name] ?? 0, 6) * 0.12
+        let repeatPenalty = max(0, 1 - (latestPlay[track.id] ?? 3) / 3) * 0.8
+        let artistPenalty = Double(recent.filter { $0 == name }.count) * 0.66
+        return 2 - Double(candidate.offset) * 0.06 + (likes.contains(track.id) ? 0.3 : 0)
+            + historyBoost - repeatPenalty - artistPenalty
+    }
+
+    private static func artist(_ text: String) -> String {
+        String(text.split(separator: ",").first ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+}
+
+// Port of modules/api/TrackMatcher.kt. Provider results can be different editions of one recording.
+enum RecordingMatcher {
+    private static let versions = ["remix", "live", "acoustic", "instrumental", "karaoke", "sped up", "slowed",
+                                   "nightcore", "demo", "cover", "edit", "mix", "version", "unplugged", "orchestral", "piano"]
+
+    static func core(_ title: String) -> String {
+        var value = title.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil)
+        let patterns = [
+            #"[(\[](?:feat|ft|with|prod|from)\.?\s[^)\]]*[)\]]"#,
+            #"\s[-–]\s.*\b(?:remaster(?:ed)?|official|video|audio|lyrics?|visuali[sz]er|mv)\b.*$"#,
+            #"[(\[][^)\]]*\b(?:remaster(?:ed)?|official|video|audio|lyrics?|visuali[sz]er|mv|explicit|clean)\b[^)\]]*[)\]]"#,
+            #"\b(?:feat|ft)\.?\s.*$"#
+        ]
+        for pattern in patterns {
+            value = value.replacingOccurrences(of: pattern, with: " ", options: .regularExpression)
+        }
+        return words(value).joined(separator: " ")
+    }
+
+    static func score(_ track: Track, _ candidate: Track) -> Double {
+        if let first = track.isrc, let second = candidate.isrc, !first.isEmpty,
+           first.caseInsensitiveCompare(second) == .orderedSame { return 1 }
+        let left = core(track.title)
+        let right = core(candidate.title)
+        guard !left.isEmpty && !right.isEmpty else { return 0 }
+        let leftWords = Set(words(left))
+        let rightWords = Set(words(right))
+        let similarity = left == right ? 1 : Double(leftWords.intersection(rightWords).count) /
+            Double(max(1, leftWords.union(rightWords).count))
+        let joinedArtists = Set(words(candidate.artist))
+        let artist = track.artist.split(separator: ",")
+            .map { Set(words(String($0))) }
+            .filter { !$0.isEmpty }
+            .map { Double($0.intersection(joinedArtists).count) / Double($0.count) }.max() ?? 0
+        guard similarity >= 0.55 && artist >= 0.5 else { return 0 }
+        let duration: Double
+        if let a = track.duration, let b = candidate.duration {
+            duration = max(0, 1 - max(0, abs(a - b) - 2) / 13)
+        } else { duration = 0.6 }
+        let mismatch = versions.filter { version in
+            let pattern = "\\b" + NSRegularExpression.escapedPattern(for: version) + "\\b"
+            let left = track.title.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
+            let right = candidate.title.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
+            return left != right
+        }.count
+        return max(0, min(1, 0.5 * similarity + 0.3 * artist + 0.2 * duration - 0.25 * Double(mismatch)))
+    }
+
+    private static func words(_ value: String) -> [String] {
+        value.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil)
+            .components(separatedBy: CharacterSet.alphanumerics.union(.nonBaseCharacters).inverted)
+            .filter { !$0.isEmpty && $0 != "the" && $0 != "and" }
     }
 }
 

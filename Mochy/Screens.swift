@@ -32,7 +32,7 @@ struct SearchScreen: View {
                 } else if entries.isEmpty {
                     ContentUnavailableView.search(text: query)
                 } else {
-                    ForEach(entries) { CatalogEntryRow(entry: $0, tracks: entries.compactMap(\.track)) }
+                    ForEach(entries) { CatalogEntryRow(entry: $0, tracks: []) }
                 }
             }
         }
@@ -162,7 +162,9 @@ struct CollectionScreen: View {
                     }
                 }
                 if collection.filter != .all || page.sections.isEmpty {
-                    ForEach(entries.isEmpty ? page.entries : entries) { CatalogEntryRow(entry: $0, tracks: tracks) }
+                    ForEach(entries.isEmpty ? page.entries : entries) {
+                        CatalogEntryRow(entry: $0, tracks: tracks, radio: collection.filter != .albums && collection.filter != .playlists)
+                    }
                 }
             }
         }
@@ -449,9 +451,11 @@ struct NowPlayingScreen: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 12) {
-                Picker("Now Playing section", selection: $panel) {
-                    ForEach(Panel.allCases, id: \.self) { Text($0.rawValue) }
-                }.pickerStyle(.segmented).padding(.horizontal, 18)
+                if panel != .player {
+                    Picker("Now Playing section", selection: $panel) {
+                        ForEach(Panel.allCases, id: \.self) { Text($0.rawValue) }
+                    }.pickerStyle(.segmented).padding(.horizontal, 18)
+                }
                 if let track = player.track {
                     switch panel {
                     case .player: playerBody(track)
@@ -478,7 +482,16 @@ struct NowPlayingScreen: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { Button("Done") { dismiss() } }
-                ToolbarItem(placement: .topBarTrailing) { if panel == .queue { EditButton() } }
+                ToolbarItem(placement: .topBarTrailing) {
+                    if panel == .queue { EditButton() }
+                    else if panel == .player {
+                        Menu {
+                            ForEach([Float(0.75), 1, 1.25, 1.5, 2], id: \.self) { rate in
+                                Button(rate.formatted() + "×") { player.speed = rate }
+                            }
+                        } label: { Label("Playback speed", systemImage: "ellipsis.circle") }
+                    }
+                }
             }
             .confirmationDialog("Sleep timer", isPresented: $sleep) {
                 ForEach([5, 15, 30, 45, 60], id: \.self) { value in
@@ -491,77 +504,137 @@ struct NowPlayingScreen: View {
     }
 
     private func playerBody(_ track: Track) -> some View {
-        GeometryReader { geo in
+        GeometryReader { frame in
             ScrollView {
-                VStack(spacing: 20) {
-                    Cover(track: track, size: max(1, min(geo.size.width - 48, style == "Compact" ? 200 : 360)))
-                        .gesture(DragGesture(minimumDistance: 40).onEnded { value in
-                            if value.translation.width < -55 { player.next() }
-                            else if value.translation.width > 55 { player.previous() }
-                        })
-                    VStack(spacing: 5) {
-                        Text(track.title).font(.title2.bold()).multilineTextAlignment(.center)
-                            .accessibilityAddTraits(.isHeader)
-                        Text(track.subtitle.nonEmpty ?? "Track").foregroundStyle(.secondary)
+                VStack(spacing: 19) {
+                    albumStage(track, height: min(frame.size.height * 0.57, 472))
+                    labelsAndProgress(track)
+                        .padding(.horizontal, 23)
+                    transport
+                        .padding(.horizontal, 28)
+                    playerTools
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 24)
+                }
+                .frame(maxWidth: 520)
+                .frame(maxWidth: .infinity)
+            }
+            .scrollIndicators(.hidden)
+        }
+    }
+
+    private func albumStage(_ track: Track, height: CGFloat) -> some View {
+        GeometryReader { imageFrame in
+            let width = imageFrame.size.width
+            ZStack(alignment: .bottom) {
+                Color(uiColor: .systemBackground)
+                CatalogArtwork(url: track.artwork, artist: false)
+                    .frame(width: width, height: height)
+                    .clipped()
+                LinearGradient(colors: [.clear, .clear, Color(uiColor: .systemBackground)],
+                               startPoint: .top, endPoint: .bottom)
+                    .allowsHitTesting(false)
+            }
+            .overlay {
+                if style == "Compact" {
+                    Cover(track: track, size: min(width - 32, 230))
+                }
+            }
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 40).onEnded { value in
+                if value.translation.width < -55 { player.next() }
+                else if value.translation.width > 55 { player.previous() }
+            })
+        }
+        .frame(height: max(120, height))
+    }
+
+    private func labelsAndProgress(_ track: Track) -> some View {
+        VStack(spacing: 12) {
+            HStack(alignment: .center) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(track.title).font(.title2.bold()).lineLimit(2)
+                    if !track.artist.isEmpty {
+                        Text(track.artist).font(.callout).foregroundStyle(.secondary).lineLimit(1)
                     }
-                    VStack(spacing: 4) {
-                        Slider(value: Binding(get: { min(seeking ?? player.position, max(1, player.duration)) },
-                                              set: { seeking = $0 }), in: 0...max(1, player.duration)) { editing in
-                            if !editing, let seeking { player.seek(seeking); self.seeking = nil }
-                        }.disabled(player.duration <= 0).accessibilityLabel("Playback position")
-                        HStack {
-                            Text(time(seeking ?? player.position))
-                            Spacer()
-                            Text(time(player.duration))
-                        }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                    }
-                    HStack {
-                        Button { player.shuffle.toggle() } label: {
-                            Image(systemName: "shuffle").foregroundStyle(player.shuffle ? Color.accentColor : .secondary)
-                        }.accessibilityLabel("Shuffle").accessibilityValue(player.shuffle ? "On" : "Off")
-                        Spacer()
-                        Button(action: player.previous) { Image(systemName: "backward.end.fill") }
-                            .accessibilityLabel("Previous track")
-                        Spacer()
-                        Button(action: player.toggle) {
-                            if player.loading { ProgressView().frame(width: 56, height: 52) }
-                            else { Image(systemName: player.playing ? "pause.fill" : "play.fill").font(.largeTitle).frame(width: 56, height: 52) }
-                        }.accessibilityLabel(player.playing ? "Pause" : "Play")
-                        Spacer()
-                        Button { player.next() } label: { Image(systemName: "forward.end.fill") }.accessibilityLabel("Next track")
-                        Spacer()
-                        Button {
-                            switch player.repeatMode {
-                            case .off: player.repeatMode = .all
-                            case .all: player.repeatMode = .one
-                            case .one: player.repeatMode = .off
-                            }
-                        } label: {
-                            Image(systemName: player.repeatMode == .one ? "repeat.1" : "repeat")
-                                .foregroundStyle(player.repeatMode == .off ? .secondary : Color.accentColor)
-                        }.accessibilityLabel("Repeat").accessibilityValue(player.repeatMode.rawValue)
-                    }.font(.title3).buttonStyle(.plain)
-                    HStack(spacing: 24) {
-                        Button {
-                            library.change { $0.like(track) }
-                        } label: {
-                            Image(systemName: library.data.liked.contains(track.id) ? "heart.fill" : "heart")
-                        }.accessibilityLabel(library.data.liked.contains(track.id) ? "Unlike" : "Like")
-                        Button { sleep = true } label: {
-                            Image(systemName: player.sleepUntil == nil ? "moon" : "moon.fill")
-                        }.accessibilityLabel("Sleep timer")
-                        Menu {
-                            ForEach([Float(0.75), 1, 1.25, 1.5, 2], id: \.self) { rate in
-                                Button(rate.formatted() + "×") { player.speed = rate }
-                            }
-                        } label: { Text(player.speed.formatted() + "×").monospacedDigit() }
-                        .accessibilityLabel("Playback speed")
-                        RoutePicker().frame(width: 42, height: 38).accessibilityLabel("AirPlay")
-                    }.buttonStyle(.plain)
-                }.padding(.horizontal, 24).padding(.vertical, 14).frame(maxWidth: 500)
-                    .frame(maxWidth: .infinity)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Button {
+                    library.change { $0.like(track) }
+                } label: {
+                    let liked = library.data.liked.contains(track.id)
+                    Image(systemName: liked ? "heart.fill" : "heart")
+                        .font(.title3)
+                        .frame(width: 44, height: 44)
+                        .background(.primary.opacity(0.08), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(library.data.liked.contains(track.id) ? "Unlike" : "Like")
+            }
+            VStack(spacing: 2) {
+                Slider(value: Binding(get: { min(seeking ?? player.position, max(1, player.duration)) },
+                                      set: { seeking = $0 }), in: 0...max(1, player.duration)) { editing in
+                    if !editing, let seeking { player.seek(seeking); self.seeking = nil }
+                }.disabled(player.duration <= 0).accessibilityLabel("Playback position").tint(.primary)
+                HStack {
+                    Text(time(seeking ?? player.position))
+                    Spacer()
+                    Text(time(player.duration))
+                }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             }
         }
+    }
+
+    private var transport: some View {
+        HStack {
+            Button(action: player.previous) {
+                Image(systemName: "backward.fill")
+                    .font(.system(size: 36, weight: .bold))
+                    .frame(maxWidth: .infinity, minHeight: 60)
+            }.accessibilityLabel("Previous track")
+            Button(action: player.toggle) {
+                Group {
+                    if player.loading { ProgressView() }
+                    else { Image(systemName: player.playing ? "pause.fill" : "play.fill").font(.system(size: 40, weight: .bold)) }
+                }.frame(maxWidth: .infinity, minHeight: 64)
+            }.accessibilityLabel(player.playing ? "Pause" : "Play")
+            Button { player.next() } label: {
+                Image(systemName: "forward.fill")
+                    .font(.system(size: 36, weight: .bold))
+                    .frame(maxWidth: .infinity, minHeight: 60)
+            }.accessibilityLabel("Next track")
+        }.buttonStyle(.plain)
+    }
+
+    private var playerTools: some View {
+        HStack(spacing: 0) {
+            Button { player.shuffle.toggle() } label: {
+                Image(systemName: "shuffle").foregroundStyle(player.shuffle ? Color.accentColor : .secondary)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            }.accessibilityLabel("Shuffle").accessibilityValue(player.shuffle ? "On" : "Off")
+            Button {
+                switch player.repeatMode {
+                case .off: player.repeatMode = .all
+                case .all: player.repeatMode = .one
+                case .one: player.repeatMode = .off
+                }
+            } label: {
+                Image(systemName: player.repeatMode == .one ? "repeat.1" : "repeat")
+                    .foregroundStyle(player.repeatMode == .off ? .secondary : Color.accentColor)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            }.accessibilityLabel("Repeat").accessibilityValue(player.repeatMode.rawValue)
+            Button { panel = .lyrics } label: {
+                Image(systemName: "quote.bubble").frame(maxWidth: .infinity, minHeight: 44)
+            }.accessibilityLabel("Lyrics")
+            Button { panel = .queue } label: {
+                Image(systemName: "list.bullet").frame(maxWidth: .infinity, minHeight: 44)
+            }.accessibilityLabel("Queue")
+            Button { sleep = true } label: {
+                Image(systemName: player.sleepUntil == nil ? "moon" : "moon.fill")
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            }.accessibilityLabel("Sleep timer")
+            RoutePicker().frame(width: 39, height: 44).accessibilityLabel("AirPlay")
+        }.font(.headline).buttonStyle(.plain)
     }
 
     private var queue: some View {
