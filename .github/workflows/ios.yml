@@ -1,0 +1,35 @@
+name: Build Mochy for iPhone
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode and install build tooling
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          command -v xcodegen >/dev/null || brew install xcodegen
+      - name: Check migration, lyric timing and catalog parsing
+        run: |
+          mkdir -p build
+          xcrun swiftc Mochy/Models.swift Mochy/PlaylistCSV.swift Mochy/Catalog.swift Checks/main.swift -o build/model-checks
+          build/model-checks
+      - name: Build and package
+        run: bash Scripts/build-ipa.sh
+      - name: Retain the IPA and its checksum
+        uses: actions/upload-artifact@v4
+        with:
+          name: Mochy-iOS-Sideloadly
+          path: |
+            build/Mochy.ipa
+            build/Mochy.ipa.sha256
+          if-no-files-found: error

@@ -1,0 +1,6 @@
+/build/
+/.build/
+/Mochy.xcodeproj/
+*.xcuserstate
+*.ipa
+.DS_Store
