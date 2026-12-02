@@ -235,10 +235,7 @@ struct Cover: View {
                let image = UIImage(contentsOfFile: file.path) {
                 Image(uiImage: image).resizable().scaledToFill()
             } else if let url = track.artwork {
-                AsyncImage(url: url) { phase in
-                    if let image = phase.image { image.resizable().scaledToFill() }
-                    else { fallback }
-                }
+                RemoteArtwork(url: url, pixels: size > 160 ? 900 : size > 70 ? 380 : 240) { fallback }
             } else { fallback }
         }
         .frame(width: width ?? size, height: size)

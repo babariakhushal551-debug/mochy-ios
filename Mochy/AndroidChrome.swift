@@ -226,7 +226,7 @@ struct MochyDetailSurface<Actions: View, Content: View>: View {
         if let artwork {
             GeometryReader { frame in
                 ZStack(alignment: .bottomLeading) {
-                    CatalogArtwork(url: artwork, artist: false)
+                    CatalogArtwork(url: artwork, artist: false, pixels: 1200)
                         .frame(width: frame.size.width, height: frame.size.height)
                         .clipped()
                     LinearGradient(stops: [.init(color: .black.opacity(0.34), location: 0),

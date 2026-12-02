@@ -20,6 +20,25 @@ verify(merged?.liked.count == 1 && merged?.playlists.count == 2, "reimport witho
 let lyrics = Lyrics("[offset:+500]\n[00:03.00]Second\n[00:01.05][00:05.400]First")
 verify(lyrics.lines.map(\.text) == ["First", "Second", "First"], "expand and order lyric timestamps")
 verify(abs(lyrics.lines[0].seconds - 0.55) < 0.00001, "apply LRC offset")
+let enhanced = Lyrics("[offset:+500]\n[00:02.00][00:06.00]{agent:v2}<00:02.00>One <00:02.40>two<00:03.00>\n[00:08.00]{bg}<00:08.00>Echo")
+verify(enhanced.timingQuality == 2 && enhanced.lines.map(\.text) == ["One two", "One two", "Echo"],
+       "retain enhanced LRC words and hide their markup")
+verify(enhanced.lines[0].words[1].end == 2.5 && enhanced.lines[1].words[0].start == 5.5,
+       "apply lyric offsets and repeat offsets to word timestamps")
+verify(enhanced.lines[0].voice == "v2" && enhanced.lines[2].background && enhanced.activeIndex(at: 6) == 1,
+       "identify duet lines, background vocals and the active row")
+let plusJSON = #"{"lyrics":[{"time":1000,"element":{"singer":"v2"},"syllabus":[{"time":1000,"text":"Try "},{"time":1500,"text":"again","duration":750}]}]}"#
+let plus = try JSONDecoder().decode(Catalog.LyricsPlusResponse.self, from: Data(plusJSON.utf8))
+let converted = Lyrics(plus.text ?? "")
+verify(converted.lines.first?.text == "Try again" && converted.lines.first?.words.last?.end == 2.25,
+       "convert LyricsPlus syllables and preserve final word duration")
+let smallCover = URL(string: "https://lh3.googleusercontent.com/a-sample=w60-h60-l90-rj")!
+verify(ArtworkRenditions.candidates(smallCover, pixels: 1200).map(\.absoluteString) == [
+    "https://lh3.googleusercontent.com/a-sample=w1200-h1200-p-l90-rj", smallCover.absoluteString
+], "request the original Google artwork at player resolution and retain the fallback")
+let ytCover = URL(string: "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg")!
+verify(ArtworkRenditions.candidates(ytCover, pixels: 1200).first?.lastPathComponent == "maxresdefault.jpg",
+       "request the high-resolution YouTube cover")
 verify(youtubeID("https://youtu.be/dQw4w9WgXcQ?si=x") == "dQw4w9WgXcQ", "read YouTube short links")
 verify(youtubeID("https://youtube.com.invalid/watch?v=dQw4w9WgXcQ") == nil, "reject unrelated hosts")
 verify(secureURL(URL(string: "https://name:secret@example.com/audio.mp3")) == nil, "reject user info in URLs")

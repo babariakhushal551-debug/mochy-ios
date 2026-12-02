@@ -65,6 +65,11 @@ final class MochyUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Previous track"].exists)
         XCTAssertTrue(app.buttons["Next track"].exists)
         capture("Mochy Flagship", app)
+        app.buttons["Lyrics page"].tap()
+        XCTAssertTrue(app.buttons["Lyrics options"].waitForExistence(timeout: 15))
+        capture("Mochy Lyrics", app)
+        app.buttons["close-player"].tap()
+        XCTAssertTrue(app.buttons["Previous track"].waitForExistence(timeout: 10))
         app.buttons["close-player"].tap()
     }
 

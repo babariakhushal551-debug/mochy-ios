@@ -717,8 +717,10 @@ struct NowPlayingScreen: View {
     @EnvironmentObject private var player: Player
     @EnvironmentObject private var library: Library
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("playerStyle") private var style = "Artwork"
     @State private var panel = Panel.player
+    @State private var cardTransition = true
     @State private var seeking: Double?
     @State private var sleep = false
     private enum Panel: Int, CaseIterable { case player, lyrics, queue }
@@ -729,25 +731,37 @@ struct NowPlayingScreen: View {
                 backdrop.ignoresSafeArea()
                 if let track = player.track {
                     switch panel {
-                    case .player: flagship(track, frame: frame)
-                    case .lyrics: playerPage(track, title: "Lyrics") { LyricsView(track: track).id(track.id) }
-                    case .queue: playerPage(track, title: "Queue") { queue }
+                    case .player:
+                        flagship(track, frame: frame).transition(.opacity)
+                    case .lyrics, .queue:
+                        playerPage(track, title: panel == .lyrics ? "Lyrics" : "Queue") {
+                            if panel == .lyrics {
+                                LyricsView(track: track).id(track.id).transition(.opacity)
+                            } else {
+                                queue.transition(.opacity)
+                            }
+                        }
+                        .transition(cardTransition && !reduceMotion ? .scale(scale: 0.88, anchor: .bottom)
+                            .combined(with: .offset(y: 105)).combined(with: .opacity) : .opacity)
                     }
                 }
-                Button { dismiss() } label: {
+                Button {
+                    if panel == .player { dismiss() } else { show(.player) }
+                } label: {
                     Capsule().fill(Color.white.opacity(0.28)).frame(width: 58, height: 4)
                         .frame(width: 80, height: 35).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Close player")
+                .accessibilityLabel(panel == .player ? "Close player" : "Back to player")
                 .accessibilityIdentifier("close-player")
                 .padding(.top, 0)
             }
             .foregroundStyle(.white)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .simultaneousGesture(DragGesture(minimumDistance: 39).onEnded { drag in
-                if drag.startLocation.y < 85, drag.translation.height > 75,
-                   abs(drag.translation.width) < 44 { dismiss() }
+                if drag.startLocation.y < 85, drag.translation.height > 75, abs(drag.translation.width) < 44 {
+                    if panel == .player { dismiss() } else { show(.player) }
+                }
             })
         }
         .confirmationDialog("Sleep timer", isPresented: $sleep) {
@@ -765,7 +779,7 @@ struct NowPlayingScreen: View {
             ZStack {
                 Color(hex: 0x252034)
                 if let art = player.track?.artwork {
-                    CatalogArtwork(url: art, artist: false)
+                    CatalogArtwork(url: art, artist: false, pixels: 544)
                         .frame(width: frame.size.width, height: frame.size.height)
                         .clipped().blur(radius: 75)
                         .saturation(0.62)
@@ -804,7 +818,14 @@ struct NowPlayingScreen: View {
     private func artwork(_ track: Track, height: CGFloat) -> some View {
         GeometryReader { frame in
             ZStack {
-                CatalogArtwork(url: track.artwork, artist: false)
+                ZStack {
+                    if let filename = track.filename,
+                       let path = library.fileURL(filename + ".cover"), let image = UIImage(contentsOfFile: path.path) {
+                        Image(uiImage: image).resizable().interpolation(.high).scaledToFill()
+                    } else {
+                        CatalogArtwork(url: track.artwork, artist: false, pixels: 1200)
+                    }
+                }
                     .frame(width: frame.size.width, height: frame.size.height)
                     .clipped()
                 LinearGradient(stops: [.init(color: .black.opacity(0.34), location: 0),
@@ -934,7 +955,8 @@ struct NowPlayingScreen: View {
             content()
         }
         .frame(maxHeight: .infinity, alignment: .topLeading)
-        .gesture(DragGesture(minimumDistance: 46).onEnded { value in
+        .simultaneousGesture(DragGesture(minimumDistance: 46).onEnded { value in
+            guard abs(value.translation.width) > abs(value.translation.height) else { return }
             if value.translation.width < -70 { show(panel == .lyrics ? .queue : .player) }
             else if value.translation.width > 70 { show(panel == .queue ? .lyrics : .player) }
         })
@@ -963,7 +985,16 @@ struct NowPlayingScreen: View {
         }.scrollIndicators(.hidden)
     }
 
-    private func show(_ page: Panel) { withAnimation(.easeInOut(duration: 0.25)) { panel = page } }
+    private func show(_ page: Panel) {
+        guard page != panel else { return }
+        cardTransition = page == .player || panel == .player
+        let animation: Animation
+        if reduceMotion { animation = .easeInOut(duration: 0.16) }
+        else if page == .player { animation = .spring(response: 0.38, dampingFraction: 1) }
+        else if panel == .player { animation = .spring(response: 0.42, dampingFraction: 0.82) }
+        else { animation = .timingCurve(0.4, 0, 0.2, 1, duration: 0.42) }
+        withAnimation(animation) { panel = page }
+    }
 
     private func cycleRepeat() {
         switch player.repeatMode {
@@ -1020,74 +1051,4 @@ struct RoutePicker: UIViewRepresentable {
         return view
     }
     func updateUIView(_ view: AVRoutePickerView, context: Context) {}
-}
-
-struct LyricsView: View {
-    @EnvironmentObject private var library: Library
-    @EnvironmentObject private var player: Player
-    let track: Track
-    @State private var lyrics: Lyrics?
-    @State private var busy = false
-    @State private var failure: String?
-    @State private var pickFile = false
-
-    var body: some View {
-        VStack {
-            if busy { ProgressView("Finding lyrics…").frame(maxHeight: .infinity) }
-            else if let lyrics {
-                if lyrics.lines.isEmpty {
-                    ScrollView { Text(lyrics.raw).frame(maxWidth: .infinity, alignment: .leading).padding(24) }
-                } else { timedLyrics(lyrics) }
-            } else {
-                ContentUnavailableView("Lyrics unavailable", systemImage: "quote.bubble",
-                    description: Text(failure ?? "Import a synced LRC or plain-text lyrics file to show it here."))
-            }
-            Button("Import lyrics", systemImage: "square.and.arrow.down") { pickFile = true }.padding(.bottom)
-        }
-        .task {
-            if let cached = library.data.lyrics[track.id] { lyrics = Lyrics(cached); return }
-            busy = true
-            defer { busy = false }
-            do {
-                if let text = try await Catalog.lyrics(for: track), !Task.isCancelled {
-                    lyrics = Lyrics(text)
-                    library.change { $0.lyrics[track.id] = text }
-                }
-            } catch { if !Task.isCancelled { failure = error.localizedDescription } }
-        }
-        .fileImporter(isPresented: $pickFile, allowedContentTypes: [.plainText, UTType(filenameExtension: "lrc") ?? .data]) { result in
-            do {
-                let url = try result.get()
-                let secured = url.startAccessingSecurityScopedResource()
-                defer { if secured { url.stopAccessingSecurityScopedResource() } }
-                let text = try String(contentsOf: url, encoding: .utf8)
-                guard text.nonEmpty != nil else { throw MusicError.invalidData }
-                library.change { $0.lyrics[track.id] = text }
-                lyrics = Lyrics(text)
-            } catch { failure = error.localizedDescription }
-        }
-    }
-
-    private func timedLyrics(_ lyrics: Lyrics) -> some View {
-        let current = lyrics.lines.last(where: { $0.seconds <= player.position })?.id
-        return ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 24) {
-                    ForEach(lyrics.lines) { line in
-                        if !line.text.isEmpty {
-                            Button { player.seek(line.seconds) } label: {
-                                Text(line.text).font(MochyUI.font(26, .bold, relative: .title2)).tracking(-0.55)
-                                    .foregroundStyle(.white.opacity(line.id == current ? 1 : 0.42))
-                                    .blur(radius: line.id == current ? 0 : 0.7)
-                                    .multilineTextAlignment(.leading)
-                            }.buttonStyle(.plain).id(line.id)
-                        } else { Color.clear.frame(height: 10).id(line.id) }
-                    }
-                }.padding(.horizontal, 36).padding(.vertical, 18)
-            }
-            .onChange(of: current, initial: true) { _, line in
-                if let line { withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(line, anchor: .center) } }
-            }
-        }
-    }
 }

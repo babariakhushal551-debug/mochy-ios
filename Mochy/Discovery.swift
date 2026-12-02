@@ -127,7 +127,7 @@ struct DiscoveryScreen: View {
         let entry = card.entry
         return GeometryReader { geometry in
             ZStack(alignment: .bottomLeading) {
-                CatalogArtwork(url: entry.artwork, artist: false)
+                CatalogArtwork(url: entry.artwork, artist: false, pixels: 1200)
                     .frame(width: geometry.size.width, height: geometry.size.height)
                     .clipped()
                 LinearGradient(stops: [.init(color: .black.opacity(0.55), location: 0),
@@ -236,17 +236,15 @@ struct CategoryChip: View {
 struct CatalogArtwork: View {
     let url: URL?
     let artist: Bool
+    var pixels = 380
 
     var body: some View {
-        AsyncImage(url: url) { phase in
-            if let image = phase.image { image.resizable().scaledToFill() }
-            else {
+        RemoteArtwork(url: url, pixels: pixels) {
                 Rectangle()
                     .fill(LinearGradient(colors: [Color(red: 0.25, green: 0.18, blue: 0.36),
                                                   Color(red: 0.13, green: 0.12, blue: 0.18)],
                                          startPoint: .topLeading, endPoint: .bottomTrailing))
                     .overlay { Image(systemName: artist ? "person.crop.circle" : "music.note").font(.title2).foregroundStyle(.white) }
-            }
         }.accessibilityHidden(true)
     }
 }

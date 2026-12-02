@@ -28,6 +28,9 @@ enum Catalog {
     private static let youtube = URL(string: "https://www.youtube.com")!
     private static let saavn = URL(string: "https://www.jiosaavn.com/api.php")!
     private static let lrc = URL(string: "https://lrclib.net/api")!
+    private static let lyricsPlus = URL(string: "https://lyricsplus.prjktla.my.id/v2/lyrics/get")!
+    private static let lyricsPlusMirror = URL(string: "https://lyricsplus.binimum.org/v2/lyrics/get")!
+    private static let simpMusic = URL(string: "https://api-lyrics.simpmusic.org/v1")!
     private static let desktopAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
     private static let visionVisitor = VisitorSession()
     private static let session: URLSession = {
@@ -411,7 +414,7 @@ enum Catalog {
             let image = (item["thumbnail"] as? [String: Any])?["thumbnails"] as? [[String: Any]]
             return Track(id: "yt:\(id)", source: .youtube, title: title, artist: artist,
                          duration: duration(displayText(item["lengthText"])),
-                         artwork: secureURL((image?.last?["url"] as? String).flatMap(URL.init(string:))), artistID: artistID)
+                         artwork: largestArtwork(image), artistID: artistID)
         }
     }
 
@@ -459,7 +462,16 @@ enum Catalog {
         let container = (item["thumbnail"] ?? item["thumbnailRenderer"]) as? [String: Any]
         let renderer = container?["musicThumbnailRenderer"] as? [String: Any]
         let thumbnails = (renderer?["thumbnail"] as? [String: Any])?["thumbnails"] as? [[String: Any]]
-        return secureURL((thumbnails?.last?["url"] as? String).flatMap(URL.init(string:)))
+        return largestArtwork(thumbnails)
+    }
+
+    private static func largestArtwork(_ thumbnails: [[String: Any]]?) -> URL? {
+        thumbnails?.reversed().compactMap { item -> (URL, Double)? in
+            guard let url = secureURL((item["url"] as? String).flatMap(URL.init(string:))) else { return nil }
+            let width = (item["width"] as? NSNumber)?.doubleValue ?? 0
+            let height = (item["height"] as? NSNumber)?.doubleValue ?? 0
+            return (url, width * height)
+        }.max { $0.1 < $1.1 }?.0
     }
 
     private static func youtubeTrack(_ item: [String: Any]) -> Track? {
@@ -638,22 +650,164 @@ enum Catalog {
         return (try? await iterator.next()) != nil
     }
 
-    static func lyrics(for track: Track) async throws -> String? {
-        guard !track.artist.isEmpty else { return nil }
+    struct LyricMatch: Sendable {
+        let text: String
+        let source: String
+    }
+
+    static func lyrics(for track: Track) async -> LyricMatch? {
+        await withTaskGroup(of: LyricMatch?.self) { group in
+            if track.artist.nonEmpty != nil {
+                group.addTask { await fromLyricsPlus(track) }
+                group.addTask { await fromLRCLIB(track) }
+            }
+            if track.source == .youtube, let id = youtubeID(track.id.replacingOccurrences(of: "yt:", with: "", options: .anchored)) {
+                group.addTask { await fromSimpMusic(track, id: id) }
+            }
+            var best: LyricMatch?
+            var quality = -1
+            for await candidate in group {
+                guard !Task.isCancelled else { break }
+                guard let candidate else { continue }
+                let timing = Lyrics(candidate.text).timingQuality
+                let rank = timing * 3 + (candidate.source == "LyricsPlus" ? 2 : candidate.source == "SimpMusic" ? 1 : 0)
+                if rank > quality { best = candidate; quality = rank }
+                if timing == 2 { group.cancelAll(); break }
+            }
+            return best
+        }
+    }
+
+    private static func lyricData(_ url: URL) async throws -> Data {
+        var request = URLRequest(url: url, timeoutInterval: 5)
+        request.setValue("Mochy iOS (+https://github.com/realidkroo/mochy-music)", forHTTPHeaderField: "User-Agent")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw MusicError.invalidData }
+        guard (200..<300).contains(http.statusCode) else { throw MusicError.badResponse(http.statusCode) }
+        return data
+    }
+
+    private struct LRCLIBRecord: Decodable {
+        let trackName: String?
+        let artistName: String?
+        let albumName: String?
+        let duration: Double?
+        let syncedLyrics: String?
+        let plainLyrics: String?
+        var text: String? { syncedLyrics?.nonEmpty ?? plainLyrics?.nonEmpty }
+    }
+
+    private static func fromLRCLIB(_ track: Track) async -> LyricMatch? {
         var fields = [URLQueryItem(name: "track_name", value: track.title),
                       URLQueryItem(name: "artist_name", value: track.artist)]
-        if let album = track.album { fields.append(.init(name: "album_name", value: album)) }
-        if let duration = track.duration, duration.isFinite && duration > 0 && duration < 1e9 {
+        if let album = track.album?.nonEmpty { fields.append(.init(name: "album_name", value: album)) }
+        if let duration = track.duration, (1...3600).contains(duration) {
             fields.append(.init(name: "duration", value: String(Int(duration.rounded()))))
         }
-        var request = URLRequest(url: url(lrc.appending(path: "get"), fields))
-        request.setValue("Mochy iOS (+https://github.com/realidkroo/mochy-music)", forHTTPHeaderField: "User-Agent")
+        var exact: String?
         do {
-            let value = try await json(request)
-            return value["syncedLyrics"] as? String ?? value["plainLyrics"] as? String
-        } catch MusicError.badResponse(404) {
-            return nil
+            let data = try await lyricData(url(lrc.appending(path: "get"), fields))
+            let record = try JSONDecoder().decode(LRCLIBRecord.self, from: data)
+            exact = record.text
+            if let synced = record.syncedLyrics?.nonEmpty { return LyricMatch(text: synced, source: "LRCLIB") }
+        } catch MusicError.badResponse(429) { return nil }
+        catch { if Task.isCancelled { return nil } }
+        let title = track.title.replacingOccurrences(
+            of: #"\s*(?:[-–]\s*|\(|\[)(?:official\s+)?(?:music\s+)?(?:video|audio|lyrics?|visuali[sz]er)[)\]]?\s*$"#,
+            with: "", options: [.regularExpression, .caseInsensitive])
+        let artist = track.artist.components(separatedBy: ",").first?.nonEmpty ?? track.artist
+        let search = url(lrc.appending(path: "search"), [.init(name: "track_name", value: title),
+                                                        .init(name: "artist_name", value: artist)])
+        let candidates = (try? await lyricData(search)).flatMap { try? JSONDecoder().decode([LRCLIBRecord].self, from: $0) } ?? []
+        let ranked = candidates.compactMap { record -> (String, Double)? in
+            guard let text = record.text, let title = record.trackName, let artist = record.artistName else { return nil }
+            if let expected = track.duration, expected > 0, let actual = record.duration, abs(expected - actual) > 10 { return nil }
+            let candidate = Track(id: "", source: .link, title: title, artist: artist, duration: record.duration)
+            let score = RecordingMatcher.score(track, candidate)
+            guard score >= 0.85 else { return nil }
+            let album = track.album?.caseInsensitiveCompare(record.albumName ?? "") == .orderedSame ? 0.025 : 0
+            return (text, score + album + (record.syncedLyrics?.nonEmpty == nil ? 0 : 0.04))
         }
+        return (ranked.max { $0.1 < $1.1 }?.0 ?? exact).map { LyricMatch(text: $0, source: "LRCLIB") }
+    }
+
+    private struct SimpLyricsResponse: Decodable {
+        struct Record: Decodable {
+            let durationSeconds: Double?
+            let richSyncLyrics: String?
+            let syncedLyrics: String?
+            let plainLyric: String?
+        }
+        let type: String?
+        let data: [Record]?
+    }
+
+    private static func fromSimpMusic(_ track: Track, id: String) async -> LyricMatch? {
+        guard let data = try? await lyricData(simpMusic.appending(path: id)),
+              let response = try? JSONDecoder().decode(SimpLyricsResponse.self, from: data), response.type == "success" else { return nil }
+        let matches = (response.data ?? []).compactMap { record -> (String, Double)? in
+            let difference = track.duration.flatMap { actual in record.durationSeconds.map { abs(actual - $0) } } ?? 0
+            guard difference <= 10 else { return nil }
+            let lyric = [record.richSyncLyrics, record.syncedLyrics, record.plainLyric].compactMap { $0?.nonEmpty }
+                .max { Lyrics($0).timingQuality < Lyrics($1).timingQuality }
+            return lyric.map { ($0, Double(Lyrics($0).timingQuality) * 20 - difference) }
+        }
+        return matches.max { $0.1 < $1.1 }.map { LyricMatch(text: $0.0, source: "SimpMusic") }
+    }
+
+    struct LyricsPlusResponse: Decodable {
+        struct Line: Decodable {
+            struct Syllable: Decodable {
+                let text: String?
+                let time: Int?
+                let duration: Int?
+                let isBackground: Bool?
+            }
+            struct Element: Decodable { let singer: String? }
+            let text: String?
+            let time: Int?
+            let syllabus: [Syllable]?
+            let element: Element?
+        }
+        let syncedLyrics: String?
+        let plainLyrics: String?
+        let lyrics: [Line]?
+
+        var text: String? {
+            let timed = (lyrics ?? []).compactMap { line -> String? in
+                guard let start = line.time else { return nil }
+                let words = (line.syllabus ?? []).filter { $0.time != nil && $0.text?.isEmpty == false }
+                let marker = words.contains { $0.isBackground == true } ? "{bg}" :
+                    line.element?.singer.map { "{agent:\($0)}" } ?? ""
+                let separated = words.dropLast().contains { $0.text?.last?.isWhitespace == true }
+                var syllables = words.enumerated().map { index, word in
+                    let space = !separated && index < words.count - 1 ? " " : ""
+                    return Lyrics.stamp(milliseconds: word.time ?? start, word: true) + (word.text ?? "") + space
+                }.joined()
+                if let last = words.last, let end = last.duration, end > 0, let time = last.time,
+                   time <= 86_400_000, end <= 86_400_000 {
+                    syllables += Lyrics.stamp(milliseconds: time + end, word: true)
+                }
+                return Lyrics.stamp(milliseconds: start) + marker + (syllables.isEmpty ? line.text ?? "" : syllables)
+            }.joined(separator: "\n")
+            if let timed = timed.nonEmpty, Lyrics(timed).timingQuality > 0 { return timed }
+            return syncedLyrics?.nonEmpty ?? plainLyrics?.nonEmpty
+        }
+    }
+
+    private static func fromLyricsPlus(_ track: Track) async -> LyricMatch? {
+        var fields: [URLQueryItem] = [.init(name: "title", value: track.title), .init(name: "artist", value: track.artist)]
+        if let album = track.album?.nonEmpty { fields.append(.init(name: "album", value: album)) }
+        if let duration = track.duration, (1...3600).contains(duration) { fields.append(.init(name: "duration", value: String(duration))) }
+        if let isrc = track.isrc?.nonEmpty { fields.append(.init(name: "isrc", value: isrc)) }
+        for server in [lyricsPlus, lyricsPlusMirror] where !Task.isCancelled {
+            if let data = try? await lyricData(url(server, fields)),
+               let response = try? JSONDecoder().decode(LyricsPlusResponse.self, from: data), let text = response.text {
+                return LyricMatch(text: text, source: "LyricsPlus")
+            }
+        }
+        return nil
     }
 
     private static func streamURL(_ item: [String: Any]) -> URL? {

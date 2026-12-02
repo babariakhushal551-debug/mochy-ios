@@ -79,7 +79,7 @@ final class Player: ObservableObject {
                 self.updateNowPlaying()
             }
         }
-        timeObserver = engine.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.4, preferredTimescale: 600), queue: .main) { [weak self] time in
+        timeObserver = engine.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.2, preferredTimescale: 600), queue: .main) { [weak self] time in
             Task { @MainActor in self?.clock(time) }
         }
         observeNotices()
@@ -324,9 +324,9 @@ final class Player: ObservableObject {
             updateNowPlaying()
         } else if let url = track.artwork {
             artworkTask = Task {
-                guard let (data, _) = try? await URLSession.shared.data(from: url),
+                guard let image = await ArtworkLoader.image(for: url, pixels: 900),
                       token == generation, !Task.isCancelled else { return }
-                artwork = UIImage(data: data)
+                artwork = image
                 updateNowPlaying()
             }
         }

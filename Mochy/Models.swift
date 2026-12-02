@@ -1,5 +1,12 @@
 import Foundation
 
+extension String {
+    var nonEmpty: String? {
+        let cleaned = trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleaned.isEmpty ? nil : cleaned
+    }
+}
+
 enum Source: String, Codable, CaseIterable, Identifiable {
     case local = "Files"
     case youtube = "YouTube Music"
@@ -156,6 +163,8 @@ struct LibraryData: Codable {
     var playlists: [Playlist] = []
     var history: [Played] = []
     var lyrics: [String: String] = [:]
+    var lyricSources: [String: String]? = nil
+    var lyricOffsets: [String: Double]? = nil
     var downloads: [String: String] = [:]
     var queue: [String] = []
     var currentIndex: Int? = nil
@@ -320,38 +329,132 @@ struct LyricLine: Identifiable, Equatable {
     let id: Int
     let seconds: Double
     let text: String
+    let words: [LyricWord]
+    let voice: String?
+    let background: Bool
+}
+
+struct LyricWord: Equatable {
+    let text: String
+    let start: Double
+    let end: Double?
 }
 
 struct Lyrics {
     let raw: String
     let lines: [LyricLine]
+    var timingQuality: Int {
+        if lines.contains(where: { !$0.words.isEmpty }) { return 2 }
+        return lines.contains(where: { !$0.text.isEmpty }) ? 1 : 0
+    }
+
+    private static let lineStamp = try! NSRegularExpression(pattern: #"^\s*(?:\[\d+:\d{2}(?:[.:]\d{1,3})?\])+"#)
+    private static let timestamp = try! NSRegularExpression(pattern: #"(\d+):(\d{2}(?:[.:]\d{1,3})?)"#)
+    private static let wordStamp = try! NSRegularExpression(pattern: #"<(\d+:\d{2}(?:[.:]\d{1,3})?)>"#)
+    private static let offsetPattern = try! NSRegularExpression(pattern: #"\[offset:\s*([+-]?\d+)\]"#, options: .caseInsensitive)
 
     init(_ raw: String) {
         self.raw = raw
-        let timestamp = try! NSRegularExpression(pattern: #"\[(\d+):(\d{2}(?:[.:]\d{1,3})?)\]"#)
-        let offsetPattern = try! NSRegularExpression(pattern: #"\[offset:([+-]?\d+)\]"#, options: .caseInsensitive)
         var offset = 0.0
-        if let match = offsetPattern.firstMatch(in: raw, range: NSRange(raw.startIndex..., in: raw)),
+        if let match = Self.offsetPattern.firstMatch(in: raw, range: NSRange(raw.startIndex..., in: raw)),
            let range = Range(match.range(at: 1), in: raw), let milliseconds = Double(raw[range]) {
             offset = milliseconds / 1000
         }
-        var entries: [(Double, String)] = []
+        var entries: [LyricLine] = []
         for line in raw.components(separatedBy: .newlines) {
             let text = line as NSString
-            let matches = timestamp.matches(in: line, range: NSRange(location: 0, length: text.length))
-            guard let last = matches.last else { continue }
-            let lyric = text.substring(from: NSMaxRange(last.range)).trimmingCharacters(in: .whitespaces)
-            for match in matches {
-                let minutes = Double(text.substring(with: match.range(at: 1))) ?? 0
-                let seconds = Double(text.substring(with: match.range(at: 2)).replacingOccurrences(of: ":", with: ".")) ?? 0
-                entries.append((max(0, minutes * 60 + seconds - offset), lyric))
+            guard let prefix = Self.lineStamp.firstMatch(in: line, range: NSRange(location: 0, length: text.length)) else { continue }
+            let stamps = Self.timestamp.matches(in: line, range: prefix.range).compactMap {
+                Self.seconds(text.substring(with: $0.range))
+            }
+            guard let first = stamps.first else { continue }
+            var body = text.substring(from: NSMaxRange(prefix.range)).trimmingCharacters(in: .whitespaces)
+            let background = body.hasPrefix("{bg}")
+            if background { body.removeFirst(4) }
+            var voice: String?
+            if body.hasPrefix("{agent:"), let close = body.firstIndex(of: "}") {
+                voice = String(body[body.index(body.startIndex, offsetBy: 7)..<close])
+                body = String(body[body.index(after: close)...])
+            }
+            let enhanced = Self.words(body)
+            for stamp in stamps {
+                let shift = stamp - first - offset
+                let words = enhanced.words.map {
+                    LyricWord(text: $0.text, start: max(0, $0.start + shift), end: $0.end.map { max(0, $0 + shift) })
+                }
+                entries.append(LyricLine(id: entries.count, seconds: max(0, stamp - offset), text: enhanced.text,
+                                         words: words, voice: voice, background: background))
             }
         }
-        lines = entries.enumerated().sorted {
-            $0.element.0 == $1.element.0 ? $0.offset < $1.offset : $0.element.0 < $1.element.0
-        }.enumerated().map { index, entry in
-            LyricLine(id: index, seconds: entry.element.0, text: entry.element.1)
+        lines = entries.sorted { $0.seconds == $1.seconds ? $0.id < $1.id : $0.seconds < $1.seconds }
+            .enumerated().map { index, entry in
+                LyricLine(id: index, seconds: entry.seconds, text: entry.text, words: entry.words,
+                          voice: entry.voice, background: entry.background)
+            }
+    }
+
+    private static func words(_ body: String) -> (text: String, words: [LyricWord]) {
+        let ns = body as NSString
+        let matches = wordStamp.matches(in: body, range: NSRange(location: 0, length: ns.length))
+        guard let first = matches.first else { return (body, []) }
+        let prefix = ns.substring(to: first.range.location)
+        let words = matches.enumerated().compactMap { index, stamp -> LyricWord? in
+            let next = matches.indices.contains(index + 1) ? matches[index + 1] : nil
+            let start = NSMaxRange(stamp.range)
+            let text = ns.substring(with: NSRange(location: start, length: (next?.range.location ?? ns.length) - start))
+            guard !text.isEmpty, let time = seconds(ns.substring(with: stamp.range(at: 1))) else { return nil }
+            let end = next.flatMap { seconds(ns.substring(with: $0.range(at: 1))) }
+            return LyricWord(text: text, start: time, end: end)
         }
+        return (prefix + words.map(\.text).joined(), words)
+    }
+
+    private static func seconds(_ stamp: String) -> Double? {
+        let pieces = stamp.split(separator: ":", maxSplits: 1)
+        guard pieces.count == 2, let minutes = Double(pieces[0]),
+              let seconds = Double(pieces[1].replacingOccurrences(of: ":", with: ".")) else { return nil }
+        return minutes * 60 + seconds
+    }
+
+    static func stamp(milliseconds: Int, word: Bool = false) -> String {
+        let value = min(86_400_000, max(0, milliseconds))
+        let time = String(format: "%02d:%02d.%03d", value / 60000, value / 1000 % 60, value % 1000)
+        return word ? "<\(time)>" : "[\(time)]"
+    }
+
+    func activeIndex(at position: Double) -> Int? {
+        var first = 0
+        var last = lines.count
+        while first < last {
+            let middle = (first + last) / 2
+            if lines[middle].seconds <= position { first = middle + 1 }
+            else { last = middle }
+        }
+        return first > 0 ? first - 1 : nil
+    }
+}
+
+// The Android thumbnail resize rules request the original provider's larger rendition.
+enum ArtworkRenditions {
+    static func candidates(_ original: URL, pixels: Int) -> [URL] {
+        guard pixels >= 240, let host = original.host?.lowercased(),
+              var parts = URLComponents(url: original, resolvingAgainstBaseURL: false) else { return [original] }
+        let path = parts.percentEncodedPath
+        if host == "i.ytimg.com" {
+            let upgraded = pixels >= 900 ? "maxresdefault.jpg" : "hqdefault.jpg"
+            parts.percentEncodedPath = path.replacingOccurrences(
+                of: #"/(?:default|mqdefault|hqdefault|sddefault|maxresdefault)\.jpg$"#,
+                with: "/" + upgraded, options: .regularExpression)
+        } else if host.range(of: #"^lh\d+\.googleusercontent\.com$"#, options: .regularExpression) != nil
+                    || (host.hasSuffix(".googleusercontent.com") && path.contains("=w")) {
+            let key = path.replacingOccurrences(of: #"=(?:w\d+|s\d+)[^/]*$"#, with: "", options: .regularExpression)
+            parts.percentEncodedPath = "\(key)=w\(pixels)-h\(pixels)-p-l90-rj"
+        } else if host == "yt3.ggpht.com" {
+            let key = path.replacingOccurrences(of: #"=(?:w\d+|s\d+)[^/]*$"#, with: "", options: .regularExpression)
+            parts.percentEncodedPath = "\(key)=s\(pixels)"
+        } else { return [original] }
+        guard let candidate = parts.url, candidate != original else { return [original] }
+        return [candidate, original]
     }
 }
 

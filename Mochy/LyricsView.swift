@@ -1,0 +1,271 @@
+import AVFoundation
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct LyricsView: View {
+    @EnvironmentObject private var library: Library
+    @EnvironmentObject private var player: Player
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let track: Track
+    @State private var lyrics: Lyrics?
+    @State private var source: String?
+    @State private var busy = false
+    @State private var failure: String?
+    @State private var pickFile = false
+    @State private var loadAttempt = 0
+    @State private var manualScroll = false
+    @State private var recenter: Task<Void, Never>?
+
+    private var offset: Double { library.data.lyricOffsets?[track.id] ?? 0 }
+    private var lyricTime: Double { player.position + offset }
+    private let scrollMotion = Animation.timingCurve(0.42, 0, 0.16, 1, duration: 0.95)
+    private let rowMotion = Animation.timingCurve(0.4, 0, 0.2, 1, duration: 0.42)
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if busy && lyrics == nil {
+                MochyLoadingDots(label: "Finding lyrics").frame(maxHeight: .infinity)
+            } else if let lyrics {
+                if lyrics.timingQuality == 0 { plain(lyrics.raw) }
+                else { timed(lyrics) }
+            } else {
+                ContentUnavailableView("Lyrics unavailable", systemImage: "quote.bubble",
+                    description: Text("Try another source or import a lyrics file."))
+            }
+            footer
+        }
+        .task(id: loadAttempt) { await load(refresh: loadAttempt > 0) }
+        .onDisappear { recenter?.cancel() }
+        .fileImporter(isPresented: $pickFile, allowedContentTypes: [.plainText, UTType(filenameExtension: "lrc") ?? .data]) { result in
+            do {
+                let url = try result.get()
+                let secured = url.startAccessingSecurityScopedResource()
+                defer { if secured { url.stopAccessingSecurityScopedResource() } }
+                let contents = try Data(contentsOf: url)
+                guard let text = (String(data: contents, encoding: .utf8) ??
+                                  String(data: contents, encoding: .utf16))?.nonEmpty else { throw MusicError.invalidData }
+                store(text, from: "Imported")
+            } catch { failure = error.localizedDescription }
+        }
+        .alert("Lyrics", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(failure ?? "") }
+    }
+
+    private var footer: some View {
+        HStack {
+            if let source { Text(source).font(MochyUI.font(12)).foregroundStyle(MochyUI.secondary) }
+            Spacer()
+            Menu {
+                if source != "Imported" { Button("Find lyrics again") { loadAttempt += 1 } }
+                Button("Import lyrics") { pickFile = true }
+                if let lyrics, lyrics.timingQuality > 0 {
+                    Button("Show lyrics 0.25s earlier") { adjust(by: 0.25) }
+                    Button("Show lyrics 0.25s later") { adjust(by: -0.25) }
+                    if offset != 0 { Button("Reset timing (\(offset.formatted())s)") { adjust(by: -offset) } }
+                }
+            } label: {
+                Image(systemName: "ellipsis").font(.system(size: 20, weight: .semibold))
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+            }.accessibilityLabel("Lyrics options")
+        }
+        .padding(.horizontal, 35)
+    }
+
+    private func plain(_ text: String) -> some View {
+        ScrollView {
+            Text(text).font(MochyUI.font(26, .bold, relative: .title2))
+                .lineSpacing(8).frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 36).padding(.vertical, 19)
+        }.scrollIndicators(.hidden)
+    }
+
+    private func timed(_ lyrics: Lyrics) -> some View {
+        let index = lyrics.activeIndex(at: lyricTime)
+        let gap = interlude(in: lyrics, index: index)
+        let active = gap?.id ?? index
+        let firstVoice = lyrics.lines.first { $0.voice != nil }?.voice
+        let secondVoice = lyrics.lines.first { $0.voice != nil && $0.voice != firstVoice }?.voice
+        return GeometryReader { geometry in
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        if let gap, gap.id == -1 { interludeRow(gap).id(gap.id) }
+                        ForEach(lyrics.lines) { line in
+                            if line.text.isEmpty {
+                                Color.clear.frame(height: 1).id(line.id)
+                            } else {
+                                row(line, index: index, interlude: gap != nil, right: line.voice != nil && line.voice == secondVoice)
+                                    .id(line.id)
+                            }
+                            if let gap, gap.id == -2 - line.id { interludeRow(gap).id(gap.id) }
+                        }
+                    }
+                    .padding(.horizontal, 36)
+                    .padding(.top, max(16, geometry.size.height * 0.17))
+                    .padding(.bottom, geometry.size.height * 0.58)
+                }
+                .scrollIndicators(.hidden)
+                .mask {
+                    LinearGradient(stops: [
+                        .init(color: .clear, location: 0), .init(color: .white, location: 0.09),
+                        .init(color: .white, location: 0.85), .init(color: .clear, location: 1)
+                    ], startPoint: .top, endPoint: .bottom)
+                }
+                .simultaneousGesture(DragGesture(minimumDistance: 8)
+                    .onChanged { drag in
+                        guard abs(drag.translation.height) > abs(drag.translation.width) else { return }
+                        recenter?.cancel()
+                        manualScroll = true
+                    }
+                    .onEnded { _ in if manualScroll { resumeFollowing(after: 3.5) } })
+                .onChange(of: active, initial: true) { previous, current in
+                    if !manualScroll, let current {
+                        withAnimation(reduceMotion || previous == current ? nil : scrollMotion) {
+                            proxy.scrollTo(current, anchor: UnitPoint(x: 0.5, y: 0.18))
+                        }
+                    }
+                }
+                .onChange(of: manualScroll) { _, manual in
+                    if !manual, let active {
+                        withAnimation(reduceMotion ? nil : scrollMotion) {
+                            proxy.scrollTo(active, anchor: UnitPoint(x: 0.5, y: 0.18))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func row(_ line: LyricLine, index: Int?, interlude: Bool, right: Bool) -> some View {
+        let distance = line.id - (index ?? -1)
+        let active = !interlude && distance == 0
+        let opacity = manualScroll || active ? 1.0 : distance == 1 ? 0.64 : distance < 0 ? 0.40 : 0.47
+        let blur = manualScroll || active || reduceMotion ? 0 : abs(distance) <= 1 ? 0.65 : 1.6
+        let frame: Alignment = line.background ? .center : right ? .trailing : .leading
+        return Button {
+            recenter?.cancel()
+            player.seek(max(0, line.seconds - offset))
+            manualScroll = false
+        } label: {
+            Group {
+                if active && !line.words.isEmpty {
+                    TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !player.playing || reduceMotion)) { _ in
+                        let clock = player.playing && !reduceMotion ? player.engine.currentTime().seconds + offset : lyricTime
+                        highlighted(line, at: clock.isFinite ? clock : lyricTime)
+                    }
+                } else {
+                    Text(line.text).foregroundStyle(.white)
+                }
+            }
+            .font(MochyUI.font(line.background ? 21 : 31, .bold, relative: .title2))
+            .tracking(-0.75)
+            .multilineTextAlignment(line.background ? .center : right ? .trailing : .leading)
+            .frame(maxWidth: .infinity, alignment: frame)
+            .padding(.vertical, 14)
+            .contentShape(Rectangle())
+            .opacity(opacity)
+            .blur(radius: blur)
+            .offset(y: !manualScroll && !reduceMotion && distance > 0 ? min(CGFloat(distance) * 2, 12) : 0)
+        }
+        .buttonStyle(.plain)
+        .animation(reduceMotion ? nil : rowMotion.delay(distance > 0 ? 0.055 * Double(min(distance, 5)) : 0), value: index)
+        .animation(reduceMotion ? nil : rowMotion, value: manualScroll)
+        .accessibilityLabel(line.text)
+        .accessibilityAddTraits(active ? .isSelected : [])
+    }
+
+    private func highlighted(_ line: LyricLine, at time: Double) -> Text {
+        let fullText = line.words.map(\.text).joined()
+        let leading = line.text.hasSuffix(fullText) ? String(line.text.dropLast(fullText.count)) : ""
+        var styled = AttributedString(leading)
+        for word in line.words {
+            let span = max(0.09, (word.end ?? word.start + 0.65) - word.start)
+            let progress = min(1, max(0, (time - word.start) / span))
+            var segment = AttributedString(word.text)
+            segment.foregroundColor = .white.opacity(0.37 + progress * 0.63)
+            styled += segment
+        }
+        return Text(styled)
+    }
+
+    private struct Interlude {
+        let id: Int
+        let start: Double
+        let end: Double
+    }
+
+    private func interlude(in lyrics: Lyrics, index: Int?) -> Interlude? {
+        guard let index else {
+            if let first = lyrics.lines.first, first.seconds >= 4 {
+                return Interlude(id: -1, start: 0, end: first.seconds)
+            }
+            return nil
+        }
+        let line = lyrics.lines[index]
+        let start = line.text.isEmpty ? line.seconds : line.words.last?.end
+        guard let start, lyrics.lines.indices.contains(index + 1) else { return nil }
+        let end = lyrics.lines[index + 1].seconds
+        return lyricTime >= start && end - start >= 4 ? Interlude(id: -2 - index, start: start, end: end) : nil
+    }
+
+    private func interludeRow(_ gap: Interlude) -> some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !player.playing || reduceMotion)) { _ in
+            let clock = player.playing && !reduceMotion ? player.engine.currentTime().seconds + offset : lyricTime
+            let elapsed = (clock.isFinite ? clock : lyricTime) - gap.start
+            let progress = min(1, max(0, elapsed / (gap.end - gap.start)))
+            HStack(spacing: 7) {
+                ForEach(0..<3) { index in
+                    let light = min(1, max(0, (progress * 3 - Double(index)) / 0.55))
+                    let bob = reduceMotion ? 0 : 1.8 * sin(elapsed * 2 * .pi / 2.6 - Double(index) * 0.9)
+                    Circle().fill(.white.opacity(0.3 + light * 0.7))
+                        .frame(width: 12, height: 12).offset(y: bob)
+                        .shadow(color: .white.opacity(0.42 * light), radius: 5)
+                }
+            }
+            .frame(height: 56)
+        }.accessibilityLabel("Instrumental break")
+    }
+
+    private func resumeFollowing(after delay: Double) {
+        recenter?.cancel()
+        recenter = Task {
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            manualScroll = false
+        }
+    }
+
+    private func load(refresh: Bool) async {
+        let cached = library.data.lyrics[track.id]
+        if let cached {
+            lyrics = Lyrics(cached)
+            source = library.data.lyricSources?[track.id]
+            guard refresh, source != "Imported" else { return }
+        }
+        busy = true
+        defer { busy = false }
+        if let result = await Catalog.lyrics(for: track), !Task.isCancelled,
+           library.data.lyrics[track.id] == cached {
+            store(result.text, from: result.source)
+        }
+    }
+
+    private func store(_ text: String, from source: String) {
+        lyrics = Lyrics(text)
+        self.source = source
+        library.change {
+            $0.lyrics[track.id] = text
+            var sources = $0.lyricSources ?? [:]
+            sources[track.id] = source
+            $0.lyricSources = sources
+        }
+    }
+
+    private func adjust(by delta: Double) {
+        library.change {
+            var offsets = $0.lyricOffsets ?? [:]
+            offsets[track.id] = min(30, max(-30, offset + delta))
+            $0.lyricOffsets = offsets
+        }
+    }
+}

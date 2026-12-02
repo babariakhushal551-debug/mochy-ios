@@ -147,10 +147,3 @@ final class Library: ObservableObject {
         }
     }
 }
-
-extension String {
-    var nonEmpty: String? {
-        let cleaned = trimmingCharacters(in: .whitespacesAndNewlines)
-        return cleaned.isEmpty ? nil : cleaned
-    }
-}
