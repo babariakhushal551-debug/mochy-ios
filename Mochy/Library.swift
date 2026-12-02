@@ -57,6 +57,18 @@ final class Library: ObservableObject {
         return try await Catalog.media(for: track, excluding: excluding)
     }
 
+    func storeLyrics(_ text: String, source: String, attribution: Catalog.LyricAttribution?, trackID: String) {
+        change {
+            $0.lyrics[trackID] = text
+            var sources = $0.lyricSources ?? [:]
+            sources[trackID] = source
+            $0.lyricSources = sources
+            var attributions = $0.lyricAttributions ?? [:]
+            attributions[trackID] = attribution
+            $0.lyricAttributions = attributions
+        }
+    }
+
     func importDocument(_ url: URL) async throws {
         let secured = url.startAccessingSecurityScopedResource()
         defer { if secured { url.stopAccessingSecurityScopedResource() } }

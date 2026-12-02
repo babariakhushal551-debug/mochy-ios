@@ -786,7 +786,7 @@ struct NowPlayingScreen: View {
                     .padding(.horizontal, 34)
                     .padding(.top, max(20, totalHeight * 0.069))
                     .padding(.bottom, max(37, totalHeight * 0.08))
-                pagesCard
+                pagesCard(track)
                     .padding(.horizontal, 24)
                     .padding(.bottom, 10)
             }
@@ -903,9 +903,11 @@ struct NowPlayingScreen: View {
         }.buttonStyle(MochyPressStyle(scale: 0.88))
     }
 
-    private var pagesCard: some View {
+    private func pagesCard(_ track: Track) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             dots
+            Button { show(.lyrics) } label: { MiniLyricsTicker(track: track) }
+                .accessibilityLabel("Open synced lyrics")
             HStack(spacing: 12) {
                 Button { show(.lyrics) } label: { Label("Lyrics", systemImage: "quote.bubble").frame(maxWidth: .infinity) }
                 Button { show(.queue) } label: { Label("Queue", systemImage: "list.bullet").frame(maxWidth: .infinity) }

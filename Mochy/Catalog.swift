@@ -35,6 +35,7 @@ enum Catalog {
     private static let unison = URL(string: "https://unison.betterlyrics.org")!
     private static let desktopAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
     private static let visionVisitor = VisitorSession()
+    private static let lyricRequests = LyricRequests()
     private static let session: URLSession = {
         let options = URLSessionConfiguration.ephemeral
         options.timeoutIntervalForRequest = 15
@@ -680,6 +681,10 @@ enum Catalog {
     }
 
     static func lyrics(for track: Track) async -> LyricMatch? {
+        await lyricRequests.value(for: track) { await findLyrics(for: track) }
+    }
+
+    private static func findLyrics(for track: Track) async -> LyricMatch? {
         await withTaskGroup(of: LyricMatch?.self) { group in
             let id = track.source == .youtube ? youtubeID(String(track.id.dropFirst(3))) : nil
             let sources = ["YouTube Music", "LRCLIB", "SimpMusic", "LyricsPlus", "Unison", "Better Lyrics"]
@@ -949,6 +954,18 @@ enum Catalog {
         input.replacingOccurrences(of: "&quot;", with: "\"").replacingOccurrences(of: "&#039;", with: "'")
             .replacingOccurrences(of: "&apos;", with: "'").replacingOccurrences(of: "&lt;", with: "<")
             .replacingOccurrences(of: "&gt;", with: ">").replacingOccurrences(of: "&amp;", with: "&")
+    }
+}
+
+private actor LyricRequests {
+    private var pending: [String: Task<Catalog.LyricMatch?, Never>] = [:]
+
+    func value(for track: Track, fetch: @escaping @Sendable () async -> Catalog.LyricMatch?) async -> Catalog.LyricMatch? {
+        if let task = pending[track.id] { return await task.value }
+        let task = Task { await fetch() }
+        pending[track.id] = task
+        defer { pending[track.id] = nil }
+        return await task.value
     }
 }
 

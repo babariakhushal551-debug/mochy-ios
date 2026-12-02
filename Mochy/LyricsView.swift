@@ -294,15 +294,7 @@ struct LyricsView: View {
         lyrics = Lyrics(text)
         self.source = source
         self.attribution = attribution
-        library.change {
-            $0.lyrics[track.id] = text
-            var sources = $0.lyricSources ?? [:]
-            sources[track.id] = source
-            $0.lyricSources = sources
-            var attributions = $0.lyricAttributions ?? [:]
-            attributions[track.id] = attribution
-            $0.lyricAttributions = attributions
-        }
+        library.storeLyrics(text, source: source, attribution: attribution, trackID: track.id)
     }
 
     private func adjust(by delta: Double) {
@@ -311,6 +303,58 @@ struct LyricsView: View {
             offsets[track.id] = min(30, max(-30, offset + delta))
             $0.lyricOffsets = offsets
         }
+    }
+}
+
+// The line rolls one card-row at a time, as in Android MiniLyricsTicker.kt.
+struct MiniLyricsTicker: View {
+    let track: Track
+    @EnvironmentObject private var library: Library
+    @EnvironmentObject private var player: Player
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var lyrics: Lyrics?
+    @State private var searched = false
+
+    var body: some View {
+        let time = player.position + (library.data.lyricOffsets?[track.id] ?? 0)
+        let line = activeLine(at: time)
+        ZStack(alignment: .leading) {
+            if let line {
+                Text(line.text).id(line.id)
+                    .transition(.asymmetric(insertion: .offset(y: 20).combined(with: .opacity),
+                                            removal: .offset(y: -20).combined(with: .opacity)))
+            } else if !searched {
+                MochyLoadingDots(label: "Finding lyrics")
+            } else {
+                Text("Lyrics").id(-1).transition(.opacity)
+            }
+        }
+        .lineLimit(1)
+        .font(MochyUI.font(14, .semibold))
+        .frame(maxWidth: .infinity, minHeight: 22, alignment: .leading)
+        .clipped()
+        .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.82), value: line?.id)
+        .accessibilityHidden(true)
+        .task(id: track.id) {
+            searched = false
+            lyrics = nil
+            if let cached = library.data.lyrics[track.id] {
+                lyrics = Lyrics(cached)
+            } else if let match = await Catalog.lyrics(for: track), !Task.isCancelled {
+                if library.data.lyrics[track.id] == nil {
+                    library.storeLyrics(match.text, source: match.source, attribution: match.attribution, trackID: track.id)
+                }
+                if let cached = library.data.lyrics[track.id] { lyrics = Lyrics(cached) }
+            }
+            if !Task.isCancelled { searched = true }
+        }
+        .onChange(of: library.data.lyrics[track.id]) { _, value in lyrics = value.map(Lyrics.init) }
+    }
+
+    private func activeLine(at time: Double) -> LyricLine? {
+        guard let lyrics else { return nil }
+        if let index = lyrics.activeIndex(at: time), !lyrics.lines[index].text.isEmpty { return lyrics.lines[index] }
+        return nil
     }
 }
 
