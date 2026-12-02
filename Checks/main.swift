@@ -32,6 +32,11 @@ let plus = try JSONDecoder().decode(Catalog.LyricsPlusResponse.self, from: Data(
 let converted = Lyrics(plus.text ?? "")
 verify(converted.lines.first?.text == "Try again" && converted.lines.first?.words.last?.end == 2.25,
        "convert LyricsPlus syllables and preserve final word duration")
+let ttml = #"<tt xmlns:ttm="http://www.w3.org/ns/ttml#metadata"><body><div><p begin="00:02.100" ttm:agent="v2"><span begin="2.1s" end="2300ms">Try</span> <span begin="2.4s" end="3s">again</span></p></div></body></tt>"#
+let ttmlLyrics = Lyrics(TTMLLyrics.convert(ttml) ?? "")
+verify(ttmlLyrics.timingQuality == 2 && ttmlLyrics.lines.first?.voice == "v2" &&
+       ttmlLyrics.lines.first?.text == "Try again" && ttmlLyrics.lines.first?.words.last?.end == 3,
+       "convert Android-compatible TTML with word timing and singer attribution")
 let smallCover = URL(string: "https://lh3.googleusercontent.com/a-sample=w60-h60-l90-rj")!
 verify(ArtworkRenditions.candidates(smallCover, pixels: 1200).map(\.absoluteString) == [
     "https://lh3.googleusercontent.com/a-sample=w1200-h1200-p-l90-rj", smallCover.absoluteString

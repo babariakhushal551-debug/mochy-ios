@@ -31,6 +31,8 @@ enum Catalog {
     private static let lyricsPlus = URL(string: "https://lyricsplus.prjktla.my.id/v2/lyrics/get")!
     private static let lyricsPlusMirror = URL(string: "https://lyricsplus.binimum.org/v2/lyrics/get")!
     private static let simpMusic = URL(string: "https://api-lyrics.simpmusic.org/v1")!
+    private static let betterLyrics = URL(string: "https://lyrics-api.boidu.dev/getLyrics")!
+    private static let unison = URL(string: "https://unison.betterlyrics.org")!
     private static let desktopAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
     private static let visionVisitor = VisitorSession()
     private static let session: URLSession = {
@@ -653,16 +655,29 @@ enum Catalog {
     struct LyricMatch: Sendable {
         let text: String
         let source: String
+        var attribution: LyricAttribution? = nil
+    }
+
+    struct LyricAttribution: Codable, Sendable {
+        let sourceURL: URL
+        let contributor: String?
+        let contributorURL: URL?
     }
 
     static func lyrics(for track: Track) async -> LyricMatch? {
         await withTaskGroup(of: LyricMatch?.self) { group in
+            let id = track.source == .youtube ? youtubeID(String(track.id.dropFirst(3))) : nil
+            let sources = ["LRCLIB", "SimpMusic", "LyricsPlus", "Unison", "Better Lyrics"]
             if track.artist.nonEmpty != nil {
                 group.addTask { await fromLyricsPlus(track) }
                 group.addTask { await fromLRCLIB(track) }
+                group.addTask { await fromBetterLyrics(track) }
             }
-            if track.source == .youtube, let id = youtubeID(track.id.replacingOccurrences(of: "yt:", with: "", options: .anchored)) {
+            if let id {
                 group.addTask { await fromSimpMusic(track, id: id) }
+            }
+            if id != nil || track.artist.nonEmpty != nil {
+                group.addTask { await fromUnison(track, id: id) }
             }
             var best: LyricMatch?
             var quality = -1
@@ -670,7 +685,7 @@ enum Catalog {
                 guard !Task.isCancelled else { break }
                 guard let candidate else { continue }
                 let timing = Lyrics(candidate.text).timingQuality
-                let rank = timing * 3 + (candidate.source == "LyricsPlus" ? 2 : candidate.source == "SimpMusic" ? 1 : 0)
+                let rank = timing * sources.count + (sources.firstIndex(of: candidate.source) ?? 0)
                 if rank > quality { best = candidate; quality = rank }
                 if timing == 2 { group.cancelAll(); break }
             }
@@ -806,6 +821,61 @@ enum Catalog {
                let response = try? JSONDecoder().decode(LyricsPlusResponse.self, from: data), let text = response.text {
                 return LyricMatch(text: text, source: "LyricsPlus")
             }
+        }
+        return nil
+    }
+
+    private struct BetterLyricsResponse: Decodable { let ttml: String? }
+
+    private static func fromBetterLyrics(_ track: Track) async -> LyricMatch? {
+        var fields: [URLQueryItem] = [.init(name: "s", value: track.title), .init(name: "a", value: track.artist)]
+        if let duration = track.duration, (1...3600).contains(duration) {
+            fields.append(.init(name: "d", value: String(Int(duration.rounded()))))
+        }
+        if let album = track.album?.nonEmpty { fields.append(.init(name: "al", value: album)) }
+        guard let bytes = try? await lyricData(url(betterLyrics, fields)),
+              let response = try? JSONDecoder().decode(BetterLyricsResponse.self, from: bytes),
+              let text = response.ttml.flatMap(TTMLLyrics.convert) else { return nil }
+        return LyricMatch(text: text, source: "Better Lyrics")
+    }
+
+    private struct UnisonResponse: Decodable {
+        struct Entry: Decodable {
+            struct Submitter: Decodable {
+                let keyId: String?
+                let displayName: String?
+            }
+            let videoId: String?
+            let lyrics: String
+            let format: String?
+            let submitter: Submitter?
+        }
+        let success: Bool
+        let data: Entry?
+    }
+
+    private static func fromUnison(_ track: Track, id: String?) async -> LyricMatch? {
+        var lookups: [[URLQueryItem]] = []
+        if let id { lookups.append([.init(name: "v", value: id)]) }
+        if track.artist.nonEmpty != nil {
+            var fields: [URLQueryItem] = [.init(name: "song", value: track.title), .init(name: "artist", value: track.artist)]
+            if let duration = track.duration, (1...3600).contains(duration) {
+                fields.append(.init(name: "duration", value: String(Int(duration.rounded()))))
+            }
+            if let album = track.album?.nonEmpty { fields.append(.init(name: "album", value: album)) }
+            lookups.append(fields)
+        }
+        for lookup in lookups where !Task.isCancelled {
+            guard let bytes = try? await lyricData(url(unison.appending(path: "lyrics"), lookup)),
+                  let response = try? JSONDecoder().decode(UnisonResponse.self, from: bytes),
+                  response.success, let entry = response.data, let raw = entry.lyrics.nonEmpty else { continue }
+            let body = entry.format?.lowercased() == "ttml" || raw.hasPrefix("<") ? TTMLLyrics.convert(raw) : raw
+            guard let body else { continue }
+            let song = entry.videoId.flatMap(youtubeID).map { unison.appending(path: "song/\($0)") } ?? unison
+            let contributor = entry.submitter?.displayName?.nonEmpty
+            let profile = entry.submitter?.keyId?.nonEmpty.map { unison.appending(component: "curator").appending(component: $0) }
+            let attribution = LyricAttribution(sourceURL: song, contributor: contributor, contributorURL: profile)
+            return LyricMatch(text: body, source: "Unison", attribution: attribution)
         }
         return nil
     }

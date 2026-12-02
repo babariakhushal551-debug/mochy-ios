@@ -165,6 +165,7 @@ struct LibraryData: Codable {
     var lyrics: [String: String] = [:]
     var lyricSources: [String: String]? = nil
     var lyricOffsets: [String: Double]? = nil
+    var lyricAttributions: [String: Catalog.LyricAttribution]? = nil
     var downloads: [String: String] = [:]
     var queue: [String] = []
     var currentIndex: Int? = nil
@@ -431,6 +432,96 @@ struct Lyrics {
             else { last = middle }
         }
         return first > 0 ? first - 1 : nil
+    }
+}
+
+// Timed paragraphs and spans used by the Android Better Lyrics and Unison providers.
+final class TTMLLyrics: NSObject, XMLParserDelegate {
+    private struct Word {
+        let start: Int
+        let end: Int?
+        let depth: Int
+        var text = ""
+    }
+    private struct Line {
+        let start: Int
+        let voice: String?
+        var plain = ""
+        var encoded = ""
+    }
+    private var lines: [String] = []
+    private var line: Line?
+    private var word: Word?
+    private var depth = 0
+    private var inBody = false
+
+    static func convert(_ xml: String) -> String? {
+        guard xml.utf8.count <= 2_000_000 else { return nil }
+        let delegate = TTMLLyrics()
+        let parser = XMLParser(data: Data(xml.utf8))
+        parser.shouldResolveExternalEntities = false
+        parser.delegate = delegate
+        guard parser.parse() else { return nil }
+        return delegate.lines.joined(separator: "\n").nonEmpty
+    }
+
+    func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?,
+                qualifiedName: String?, attributes: [String: String]) {
+        depth += 1
+        if elementName == "body" { inBody = true }
+        guard inBody else { return }
+        if elementName == "p", let start = Self.milliseconds(attributes["begin"]) {
+            let voice = attributes.first { $0.key.hasSuffix(":agent") }?.value
+            line = Line(start: start, voice: voice)
+        }
+        if elementName == "span", word == nil, line != nil, let start = Self.milliseconds(attributes["begin"]) {
+            word = Word(start: start, end: Self.milliseconds(attributes["end"]), depth: depth)
+        }
+    }
+
+    func parser(_ parser: XMLParser, foundCharacters string: String) {
+        guard line != nil else { return }
+        line?.plain += string
+        if word != nil { word?.text += string }
+        else if string.allSatisfy(\.isWhitespace), line?.encoded.isEmpty == false { line?.encoded += " " }
+    }
+
+    func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName: String?) {
+        if let word, word.depth == depth {
+            if !word.text.isEmpty {
+                line?.encoded += Lyrics.stamp(milliseconds: word.start, word: true) + word.text
+                if let end = word.end, end > word.start { line?.encoded += Lyrics.stamp(milliseconds: end, word: true) }
+            }
+            self.word = nil
+        }
+        if elementName == "p", let line {
+            let encodedText = line.encoded.replacingOccurrences(of: #"<[^>]+>"#, with: "", options: .regularExpression)
+            let comparable: (String) -> String = { $0.filter { !$0.isWhitespace } }
+            let text = !encodedText.isEmpty && comparable(encodedText) == comparable(line.plain)
+                ? line.encoded : line.plain.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty {
+                let agent = line.voice.map { "{agent:\($0.replacingOccurrences(of: "}", with: ""))}" } ?? ""
+                lines.append(Lyrics.stamp(milliseconds: line.start) + agent + text)
+            }
+            self.line = nil
+        }
+        if elementName == "body" { inBody = false }
+        depth -= 1
+    }
+
+    private static func milliseconds(_ raw: String?) -> Int? {
+        guard let raw else { return nil }
+        let value: Double
+        if raw.hasSuffix("ms"), let ms = Double(raw.dropLast(2)) { value = ms }
+        else if raw.hasSuffix("s"), let seconds = Double(raw.dropLast()) { value = seconds * 1000 }
+        else {
+            let parts = raw.split(separator: ":")
+            let numbers = parts.compactMap { Double($0) }
+            guard parts.count == numbers.count, (2...3).contains(parts.count) else { return nil }
+            value = numbers.reduce(0.0) { $0 * 60 + $1 } * 1000
+        }
+        guard (0...86_400_000).contains(value) else { return nil }
+        return Int(value.rounded())
     }
 }
 

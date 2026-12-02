@@ -728,7 +728,7 @@ struct NowPlayingScreen: View {
     var body: some View {
         GeometryReader { frame in
             ZStack(alignment: .top) {
-                backdrop.ignoresSafeArea()
+                AmbientBackdrop(track: player.track).ignoresSafeArea()
                 if let track = player.track {
                     switch panel {
                     case .player:
@@ -772,23 +772,6 @@ struct NowPlayingScreen: View {
             Button("Cancel", role: .cancel) {}
         }
         .onChange(of: player.track?.id) { _, _ in seeking = nil }
-    }
-
-    private var backdrop: some View {
-        GeometryReader { frame in
-            ZStack {
-                Color(hex: 0x252034)
-                if let art = player.track?.artwork {
-                    CatalogArtwork(url: art, artist: false, pixels: 544)
-                        .frame(width: frame.size.width, height: frame.size.height)
-                        .clipped().blur(radius: 75)
-                        .saturation(0.62)
-                        .opacity(0.29)
-                }
-                LinearGradient(colors: [.black.opacity(0.42), Color(hex: 0x1C1925).opacity(0.64)],
-                               startPoint: .top, endPoint: .bottom)
-            }
-        }.accessibilityHidden(true)
     }
 
     private func flagship(_ track: Track, frame: GeometryProxy) -> some View {

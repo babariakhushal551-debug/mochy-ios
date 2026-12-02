@@ -9,6 +9,7 @@ struct LyricsView: View {
     let track: Track
     @State private var lyrics: Lyrics?
     @State private var source: String?
+    @State private var attribution: Catalog.LyricAttribution?
     @State private var busy = false
     @State private var failure: String?
     @State private var pickFile = false
@@ -54,7 +55,17 @@ struct LyricsView: View {
 
     private var footer: some View {
         HStack {
-            if let source { Text(source).font(MochyUI.font(12)).foregroundStyle(MochyUI.secondary) }
+            if let attribution {
+                VStack(alignment: .leading, spacing: 3) {
+                    Link("Lyrics from Unison", destination: attribution.sourceURL)
+                    if let contributor = attribution.contributor {
+                        if let url = attribution.contributorURL { Link(contributor, destination: url) }
+                        else { Text(contributor) }
+                    }
+                }.font(MochyUI.font(12)).foregroundStyle(MochyUI.secondary)
+            } else if let source {
+                Text(source).font(MochyUI.font(12)).foregroundStyle(MochyUI.secondary)
+            }
             Spacer()
             Menu {
                 if source != "Imported" { Button("Find lyrics again") { loadAttempt += 1 } }
@@ -210,21 +221,28 @@ struct LyricsView: View {
     }
 
     private func interludeRow(_ gap: Interlude) -> some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !player.playing || reduceMotion)) { _ in
+        let schedule = AnimationTimelineSchedule.animation(minimumInterval: 1.0 / 30, paused: !player.playing || reduceMotion)
+        return TimelineView(schedule) { _ in
             let clock = player.playing && !reduceMotion ? player.engine.currentTime().seconds + offset : lyricTime
             let elapsed = (clock.isFinite ? clock : lyricTime) - gap.start
-            let progress = min(1, max(0, elapsed / (gap.end - gap.start)))
+            let progress: Double = min(1, max(0, elapsed / (gap.end - gap.start)))
             HStack(spacing: 7) {
                 ForEach(0..<3) { index in
-                    let light = min(1, max(0, (progress * 3 - Double(index)) / 0.55))
-                    let bob = reduceMotion ? 0 : 1.8 * sin(elapsed * 2 * .pi / 2.6 - Double(index) * 0.9)
-                    Circle().fill(.white.opacity(0.3 + light * 0.7))
-                        .frame(width: 12, height: 12).offset(y: bob)
-                        .shadow(color: .white.opacity(0.42 * light), radius: 5)
+                    interludeDot(index, progress: progress, elapsed: elapsed)
                 }
             }
             .frame(height: 56)
         }.accessibilityLabel("Instrumental break")
+    }
+
+    private func interludeDot(_ index: Int, progress: Double, elapsed: Double) -> some View {
+        let light: Double = min(1, max(0, (progress * 3 - Double(index)) / 0.55))
+        let angle: Double = elapsed * (2 * Double.pi / 2.6) - Double(index) * 0.9
+        let bob: CGFloat = reduceMotion ? 0 : CGFloat(1.8 * sin(angle))
+        return Circle().fill(Color.white.opacity(0.3 + light * 0.7))
+            .frame(width: 12, height: 12)
+            .offset(y: bob)
+            .shadow(color: Color.white.opacity(0.42 * light), radius: 5)
     }
 
     private func resumeFollowing(after delay: Double) {
@@ -240,24 +258,29 @@ struct LyricsView: View {
         if let cached {
             lyrics = Lyrics(cached)
             source = library.data.lyricSources?[track.id]
+            attribution = library.data.lyricAttributions?[track.id]
             guard refresh, source != "Imported" else { return }
         }
         busy = true
         defer { busy = false }
         if let result = await Catalog.lyrics(for: track), !Task.isCancelled,
            library.data.lyrics[track.id] == cached {
-            store(result.text, from: result.source)
+            store(result.text, from: result.source, attribution: result.attribution)
         }
     }
 
-    private func store(_ text: String, from source: String) {
+    private func store(_ text: String, from source: String, attribution: Catalog.LyricAttribution? = nil) {
         lyrics = Lyrics(text)
         self.source = source
+        self.attribution = attribution
         library.change {
             $0.lyrics[track.id] = text
             var sources = $0.lyricSources ?? [:]
             sources[track.id] = source
             $0.lyricSources = sources
+            var attributions = $0.lyricAttributions ?? [:]
+            attributions[track.id] = attribution
+            $0.lyricAttributions = attributions
         }
     }
 
