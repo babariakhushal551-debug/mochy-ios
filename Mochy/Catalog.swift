@@ -29,6 +29,7 @@ enum Catalog {
     private static let saavn = URL(string: "https://www.jiosaavn.com/api.php")!
     private static let lrc = URL(string: "https://lrclib.net/api")!
     private static let desktopAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
+    private static let visionVisitor = VisitorSession()
     private static let session: URLSession = {
         let options = URLSessionConfiguration.ephemeral
         options.timeoutIntervalForRequest = 15
@@ -53,7 +54,7 @@ enum Catalog {
 
     private static func innerTube(
         _ base: URL, endpoint: String, client: String, version: String, id: String,
-        agent: String, platform: [String: String] = [:], body: [String: Any]
+        agent: String, platform: [String: String] = [:], visitor: String? = nil, body: [String: Any]
     ) async throws -> [String: Any] {
         let endpoint = base.appending(path: "youtubei/v1/\(endpoint)")
         var request = URLRequest(url: url(endpoint, [.init(name: "prettyPrint", value: "false")]))
@@ -68,6 +69,7 @@ enum Catalog {
         }
         request.setValue(id, forHTTPHeaderField: "X-Youtube-Client-Name")
         request.setValue(version, forHTTPHeaderField: "X-Youtube-Client-Version")
+        if let visitor { request.setValue(visitor, forHTTPHeaderField: "X-Goog-Visitor-Id") }
         var fields = body
         var context = ["clientName": client, "clientVersion": version,
                        "hl": Locale.current.language.languageCode?.identifier ?? "en",
@@ -75,6 +77,7 @@ enum Catalog {
         for (key, value) in platform { context[key] = value }
         var clientContext: [String: Any] = context
         if client == "VISIONOS" { clientContext["utcOffsetMinutes"] = 0 }
+        clientContext["visitorData"] = visitor
         fields["context"] = ["client": clientContext]
         request.httpBody = try JSONSerialization.data(withJSONObject: fields)
         return try await json(request)
@@ -570,10 +573,22 @@ enum Catalog {
             context.merge(["deviceModel": "iPad7,6", "osName": "iPadOS", "osVersion": "17.7.10.21H450"],
                           uniquingKeysWith: { _, new in new })
         }
+        let streamContext = context
+        let visitor: String?
+        if vision {
+            visitor = await visionVisitor.value {
+                let response = try? await innerTube(
+                    youtube, endpoint: "visitor_id", client: "VISIONOS", version: version, id: "101",
+                    agent: agent, platform: streamContext, body: [:]
+                )
+                return (response?["responseContext"] as? [String: Any])?["visitorData"] as? String
+            }
+        } else { visitor = nil }
+        guard !Task.isCancelled else { return nil }
         let response = try? await innerTube(
             youtube, endpoint: "player", client: vision ? "VISIONOS" : "IOS",
             version: version, id: vision ? "101" : "5",
-            agent: agent, platform: context, body: ["videoId": id]
+            agent: agent, platform: streamContext, visitor: visitor, body: ["videoId": id]
         )
         guard let stream = response?["streamingData"] as? [String: Any] else { return nil }
         let formats = (stream["adaptiveFormats"] as? [[String: Any]] ?? []).filter {
@@ -645,5 +660,25 @@ enum Catalog {
         input.replacingOccurrences(of: "&quot;", with: "\"").replacingOccurrences(of: "&#039;", with: "'")
             .replacingOccurrences(of: "&apos;", with: "'").replacingOccurrences(of: "&lt;", with: "<")
             .replacingOccurrences(of: "&gt;", with: ">").replacingOccurrences(of: "&amp;", with: "&")
+    }
+}
+
+// The source's native playback client opens an anonymous visitor session before streaming.
+// Keep it in memory and share one in-flight request across overlapping track resolutions.
+private actor VisitorSession {
+    private var cached: String?
+    private var expires = Date.distantPast
+    private var fetchTask: Task<String?, Never>?
+
+    func value(fetch: @escaping @Sendable () async -> String?) async -> String? {
+        if let task = fetchTask { return await task.value }
+        if Date() < expires { return cached }
+        let task = Task { await fetch() }
+        fetchTask = task
+        let value = await task.value
+        cached = value
+        expires = Date().addingTimeInterval(value == nil ? 90 : 5 * 3600)
+        fetchTask = nil
+        return value
     }
 }

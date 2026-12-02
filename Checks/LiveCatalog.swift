@@ -28,7 +28,19 @@ struct LiveCatalogChecks {
             print("LIVE PASS loaded a subsequent page of the same station")
         }
         print("LIVE PASS unified search and radio")
+        try await verifyAudio(track)
+        print("LIVE PASS streamed audio advanced in AVPlayer")
 
+        let results = try await Catalog.find("Hello Adele", filter: .songs)
+        guard let adele = results.compactMap(\.track).first(where: {
+            $0.title.caseInsensitiveCompare("Hello") == .orderedSame && $0.artist.localizedCaseInsensitiveContains("Adele")
+        }) else { throw MusicError.invalidData }
+        try await verifyAudio(adele)
+        print("LIVE PASS previously rejected catalog recording advanced in AVPlayer")
+    }
+
+    @MainActor
+    private static func verifyAudio(_ track: Track) async throws {
         let stream = try await Catalog.stream(for: track)
         let asset = AVURLAsset(url: stream)
         guard try await asset.load(.isPlayable), !(try await asset.loadTracks(withMediaType: .audio)).isEmpty else {
@@ -41,7 +53,6 @@ struct LiveCatalogChecks {
             try await Task.sleep(for: .milliseconds(400))
             if player.currentTime().seconds > 1 {
                 player.pause()
-                print("LIVE PASS streamed audio advanced in AVPlayer")
                 return
             }
         }
