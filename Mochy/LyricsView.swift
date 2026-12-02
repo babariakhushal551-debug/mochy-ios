@@ -6,6 +6,7 @@ struct LyricsView: View {
     @EnvironmentObject private var library: Library
     @EnvironmentObject private var player: Player
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("lyricMotionStyle") private var motionStyle = LyricMotionStyle.rise
     let track: Track
     @State private var lyrics: Lyrics?
     @State private var source: String?
@@ -19,7 +20,9 @@ struct LyricsView: View {
 
     private var offset: Double { library.data.lyricOffsets?[track.id] ?? 0 }
     private var lyricTime: Double { player.position + offset }
-    private let scrollMotion = Animation.timingCurve(0.42, 0, 0.16, 1, duration: 0.95)
+    private var scrollMotion: Animation {
+        motionStyle.rises ? .timingCurve(0.42, 0, 0.16, 1, duration: 0.95) : .timingCurve(0.5, 0.45, 0, 1, duration: 0.95)
+    }
     private let rowMotion = Animation.timingCurve(0.4, 0, 0.2, 1, duration: 0.42)
 
     var body: some View {
@@ -71,6 +74,11 @@ struct LyricsView: View {
                 if source != "Imported" { Button("Find lyrics again") { loadAttempt += 1 } }
                 Button("Import lyrics") { pickFile = true }
                 if let lyrics, lyrics.timingQuality > 0 {
+                    Picker("Lyrics motion", selection: $motionStyle) {
+                        ForEach(LyricMotionStyle.allCases, id: \.self) { style in
+                            Text(style.rawValue).tag(style)
+                        }
+                    }
                     Button("Show lyrics 0.25s earlier") { adjust(by: 0.25) }
                     Button("Show lyrics 0.25s later") { adjust(by: -0.25) }
                     if offset != 0 { Button("Reset timing (\(offset.formatted())s)") { adjust(by: -offset) } }
@@ -113,7 +121,7 @@ struct LyricsView: View {
                         }
                     }
                     .padding(.horizontal, 36)
-                    .padding(.top, max(16, geometry.size.height * 0.17))
+                    .padding(.top, max(72, geometry.size.height * 0.055))
                     .padding(.bottom, geometry.size.height * 0.58)
                 }
                 .scrollIndicators(.hidden)
@@ -164,6 +172,7 @@ struct LyricsView: View {
                     TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !player.playing || reduceMotion)) { _ in
                         let clock = player.playing && !reduceMotion ? player.engine.currentTime().seconds + offset : lyricTime
                         highlighted(line, at: clock.isFinite ? clock : lyricTime)
+                            .shadow(color: .white.opacity(motionStyle.glows && !reduceMotion ? 0.22 : 0), radius: 5)
                     }
                 } else {
                     Text(line.text).foregroundStyle(.white)
@@ -177,10 +186,10 @@ struct LyricsView: View {
             .contentShape(Rectangle())
             .opacity(opacity)
             .blur(radius: blur)
-            .offset(y: !manualScroll && !reduceMotion && distance > 0 ? min(CGFloat(distance) * 2, 12) : 0)
+            .offset(y: motionStyle.rises && !manualScroll && !reduceMotion && distance > 0 ? min(CGFloat(distance) * 2, 12) : 0)
         }
         .buttonStyle(.plain)
-        .animation(reduceMotion ? nil : rowMotion.delay(distance > 0 ? 0.055 * Double(min(distance, 5)) : 0), value: index)
+        .animation(reduceMotion ? nil : rowMotion.delay(motionStyle.rises && distance > 0 ? 0.055 * Double(min(distance, 5)) : 0), value: index)
         .animation(reduceMotion ? nil : rowMotion, value: manualScroll)
         .accessibilityLabel(line.text)
         .accessibilityAddTraits(active ? .isSelected : [])
@@ -189,15 +198,27 @@ struct LyricsView: View {
     private func highlighted(_ line: LyricLine, at time: Double) -> Text {
         let fullText = line.words.map(\.text).joined()
         let leading = line.text.hasSuffix(fullText) ? String(line.text.dropLast(fullText.count)) : ""
-        var styled = AttributedString(leading)
+        var styled = Text(leading)
         for word in line.words {
             let span = max(0.09, (word.end ?? word.start + 0.65) - word.start)
             let progress = min(1, max(0, (time - word.start) / span))
-            var segment = AttributedString(word.text)
-            segment.foregroundColor = .white.opacity(0.37 + progress * 0.63)
-            styled += segment
+            if motionStyle.rises || reduceMotion {
+                let rise = reduceMotion ? 0 : 3 * sin(progress * Double.pi * 0.72)
+                styled = styled + Text(word.text)
+                    .foregroundColor(Color.white.opacity(0.37 + progress * 0.63))
+                    .baselineOffset(CGFloat(rise))
+            } else {
+                let width = Double(max(1, word.text.count))
+                for (index, letter) in word.text.enumerated() {
+                    let sweep = min(1, max(0, progress * width - Double(index)))
+                    let wave = motionStyle.glows ? 2 * sin(sweep * Double.pi) : 0
+                    styled = styled + Text(String(letter))
+                        .foregroundColor(Color.white.opacity(0.37 + sweep * 0.63))
+                        .baselineOffset(CGFloat(wave))
+                }
+            }
         }
-        return Text(styled)
+        return styled
     }
 
     private struct Interlude {
@@ -291,4 +312,14 @@ struct LyricsView: View {
             $0.lyricOffsets = offsets
         }
     }
+}
+
+private enum LyricMotionStyle: String, CaseIterable {
+    case rise = "Style 1"
+    case wave = "Style 2"
+    case simpleRise = "Boring"
+    case plainSweep = "Plain"
+
+    var rises: Bool { self == .rise || self == .simpleRise }
+    var glows: Bool { self == .rise || self == .wave }
 }
