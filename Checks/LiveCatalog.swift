@@ -1,0 +1,43 @@
+import AVFoundation
+import Foundation
+
+@main
+struct LiveCatalogChecks {
+    @MainActor
+    static func main() async throws {
+        async let home = Catalog.discovery(explore: false)
+        async let explore = Catalog.discovery(explore: true)
+        async let moods = Catalog.moods()
+        let sections = try await (home, explore, moods)
+        guard !sections.0.isEmpty, !sections.1.isEmpty, !sections.2.isEmpty else {
+            throw MusicError.invalidData
+        }
+        print("LIVE PASS Home, Explore, and mood browsing")
+
+        let result = try await Catalog.find("Rick Astley Never Gonna Give You Up", filter: .videos)
+        guard let track = result.compactMap(\.track).first(where: { $0.id == "yt:dQw4w9WgXcQ" }) else {
+            throw MusicError.invalidData
+        }
+        let station = try await Catalog.radio(track)
+        guard !station.isEmpty else { throw MusicError.invalidData }
+        print("LIVE PASS unified search and radio")
+
+        let stream = try await Catalog.stream(for: track)
+        let asset = AVURLAsset(url: stream)
+        guard try await asset.load(.isPlayable), !(try await asset.loadTracks(withMediaType: .audio)).isEmpty else {
+            throw MusicError.noStream
+        }
+        let player = AVPlayer(playerItem: AVPlayerItem(asset: asset))
+        player.isMuted = true
+        player.play()
+        for _ in 0..<40 {
+            try await Task.sleep(for: .milliseconds(400))
+            if player.currentTime().seconds > 1 {
+                player.pause()
+                print("LIVE PASS streamed audio advanced in AVPlayer")
+                return
+            }
+        }
+        throw player.currentItem?.error ?? MusicError.noStream
+    }
+}

@@ -195,39 +195,44 @@ struct CollectionScreen: View {
 
 struct LibraryScreen: View {
     @EnvironmentObject private var library: Library
+    @State private var query = ""
     @State private var create = false
     @State private var name = ""
     @State private var delete: Playlist?
 
     var body: some View {
         List {
-            Section {
-                NavigationLink { TrackList(title: "Songs", tracks: tracks(library.data.saved)) } label: {
-                    Label("Songs", systemImage: "music.note")
-                }
-                NavigationLink { TrackList(title: "Liked songs", tracks: tracks(library.data.liked)) } label: {
-                    Label("Liked songs", systemImage: "heart")
-                }
-                NavigationLink {
-                    TrackList(title: "Offline", tracks: tracks(library.data.saved).filter {
-                        library.fileURL($0.filename ?? library.data.downloads[$0.id]) != nil
-                    })
-                } label: { Label("Offline", systemImage: "arrow.down.circle") }
-                NavigationLink { HistoryScreen() } label: { Label("History", systemImage: "clock") }
-            }
-            Section("Playlists") {
-                ForEach(library.data.playlists) { playlist in
-                    NavigationLink { PlaylistScreen(id: playlist.id) } label: {
-                        Label(playlist.name, systemImage: "music.note.list")
+            if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                libraryResults
+            } else {
+                Section {
+                    NavigationLink { TrackList(title: "Liked songs", tracks: tracks(library.data.liked)) } label: {
+                        Label("Liked songs", systemImage: "heart")
                     }
-                    .swipeActions {
-                        Button("Delete", role: .destructive) { delete = playlist }
+                    NavigationLink { TrackList(title: "Saved songs", tracks: tracks(library.data.saved)) } label: {
+                        Label("Saved songs", systemImage: "music.note")
                     }
                 }
-                Button("New playlist", systemImage: "plus") { name = ""; create = true }
+                Section("Playlists") {
+                    ForEach(library.data.playlists) { playlist in
+                        playlistLink(playlist)
+                            .swipeActions { Button("Delete", role: .destructive) { delete = playlist } }
+                    }
+                    Button("New playlist", systemImage: "plus") { name = ""; create = true }
+                }
+                Section {
+                    NavigationLink {
+                        TrackList(title: "Downloads", tracks: tracks(library.data.saved).filter {
+                            library.fileURL($0.filename ?? library.data.downloads[$0.id]) != nil
+                        })
+                    } label: { Label("Downloads", systemImage: "arrow.down.circle") }
+                    NavigationLink { HistoryScreen() } label: { Label("History", systemImage: "clock") }
+                }
             }
         }
+        .listStyle(.plain)
         .navigationTitle("Library")
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search your library")
         .alert("New playlist", isPresented: $create) {
             TextField("Name", text: $name)
             Button("Create") {
@@ -239,6 +244,37 @@ struct LibraryScreen: View {
                             presenting: delete) { playlist in
             Button("Delete \(playlist.name)", role: .destructive) {
                 library.change { $0.playlists.removeAll { $0.id == playlist.id } }
+            }
+        }
+    }
+
+    private func playlistLink(_ playlist: Playlist) -> some View {
+        NavigationLink { PlaylistScreen(id: playlist.id) } label: {
+            Label(playlist.name, systemImage: "music.note.list")
+        }
+    }
+
+    @ViewBuilder private var libraryResults: some View {
+        let value = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let playlists = library.data.playlists.filter { $0.name.localizedCaseInsensitiveContains(value) }
+        let ids = library.data.liked + library.data.saved + library.data.playlists.flatMap(\.tracks)
+        let matches = tracks(ids).filter {
+            ($0.title + " " + $0.subtitle).localizedCaseInsensitiveContains(value)
+        }
+        var seen = Set<String>()
+        let songs = matches.filter { seen.insert($0.id).inserted }
+        if playlists.isEmpty && songs.isEmpty {
+            ContentUnavailableView.search(text: value)
+        } else {
+            if !playlists.isEmpty {
+                Section("Playlists") {
+                    ForEach(playlists) { playlistLink($0) }
+                }
+            }
+            if !songs.isEmpty {
+                Section("Songs") {
+                    ForEach(songs) { TrackRow(track: $0, context: songs) }
+                }
             }
         }
     }
@@ -424,6 +460,20 @@ struct NowPlayingScreen: View {
                     }
                 } else { ContentUnavailableView("Nothing playing", systemImage: "music.note") }
             }
+            .background {
+                if let track = player.track, panel == .player {
+                    GeometryReader { geo in
+                        CatalogArtwork(url: track.artwork, artist: false)
+                            .frame(width: geo.size.width, height: geo.size.height * 0.78)
+                            .clipped().blur(radius: 65)
+                            .overlay {
+                                LinearGradient(colors: [Color(uiColor: .systemBackground).opacity(0.57),
+                                                        Color(uiColor: .systemBackground)],
+                                               startPoint: .top, endPoint: .bottom)
+                            }
+                    }.ignoresSafeArea()
+                }
+            }
             .navigationTitle("Now playing")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -444,7 +494,11 @@ struct NowPlayingScreen: View {
         GeometryReader { geo in
             ScrollView {
                 VStack(spacing: 20) {
-                    Cover(track: track, size: min(geo.size.width - 48, style == "Compact" ? 200 : 330))
+                    Cover(track: track, size: max(1, min(geo.size.width - 48, style == "Compact" ? 200 : 360)))
+                        .gesture(DragGesture(minimumDistance: 40).onEnded { value in
+                            if value.translation.width < -55 { player.next() }
+                            else if value.translation.width > 55 { player.previous() }
+                        })
                     VStack(spacing: 5) {
                         Text(track.title).font(.title2.bold()).multilineTextAlignment(.center)
                             .accessibilityAddTraits(.isHeader)

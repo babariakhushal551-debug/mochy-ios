@@ -46,3 +46,24 @@ let video: [String: Any] = ["musicTwoRowItemRenderer": [
     "navigationEndpoint": ["watchEndpoint": ["videoId": "dQw4w9WgXcQ"]]
 ]]
 verify(Catalog.youtubeTracks(["contents": [video]]).first?.title == "Music video", "read a video shelf's playable rows")
+let mixedShelf: [String: Any] = ["musicCarouselShelfRenderer": [
+    "header": ["musicCarouselShelfBasicHeaderRenderer": ["title": ["runs": [["text": "Discover"]]]]],
+    "contents": [video, album, video]
+]]
+let shelves = Catalog.youtubeShelves(["contents": [mixedShelf]])
+verify(shelves.first?.entries.count == 2 && shelves.first?.title == "Discover", "parse a mixed live Home shelf")
+let mood: [String: Any] = ["musicNavigationButtonRenderer": [
+    "buttonText": ["runs": [["text": "Chill"]]],
+    "clickCommand": ["browseEndpoint": ["browseId": "FEmusic_moods_and_genres_category", "params": "chill"]],
+    "solid": ["leftStripeColor": 4288988671]
+]]
+verify(Catalog.youtubeMoods(["contents": [mood, mood]]).map(\.collection.params) == ["chill"],
+       "preserve the mood browse parameters and collapse duplicates")
+let radio: [String: Any] = ["playlistPanelVideoRenderer": [
+    "videoId": "dQw4w9WgXcQ", "title": ["runs": [["text": "Song"]]],
+    "longBylineText": ["runs": [["text": "Artist"]]], "lengthText": ["runs": [["text": "3:30"]]]
+]]
+let queue = Catalog.radioTracks(["contents": [radio, radio]])
+verify(queue.first?.artist == "Artist" && queue.first?.duration == 210 && queue.count == 1,
+       "read a playable radio queue without duplicate tracks")
+verify(CatalogFilter.all.parameter == nil, "use the unified unfiltered search on first launch")
