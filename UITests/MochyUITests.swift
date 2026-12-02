@@ -7,11 +7,13 @@ final class MochyUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.buttons["For you"].waitForExistence(timeout: 20))
         XCTAssertTrue(app.buttons["Explore"].exists)
+        capture("Mochy Home", app)
 
         app.buttons["tab-search"].tap()
         XCTAssertTrue(app.navigationBars["Search"].exists)
         XCTAssertTrue(app.searchFields.firstMatch.exists)
         XCTAssertFalse(app.buttons["Source"].exists)
+        capture("Mochy Search", app)
 
         app.buttons["tab-library"].tap()
         XCTAssertTrue(app.navigationBars["Library"].exists)
@@ -32,5 +34,13 @@ final class MochyUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts[playlistName].waitForExistence(timeout: 10))
         app.staticTexts[playlistName].tap()
         XCTAssertTrue(app.navigationBars[playlistName].waitForExistence(timeout: 10))
+    }
+
+    @MainActor
+    private func capture(_ name: String, _ app: XCUIApplication) {
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = name
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
     }
 }

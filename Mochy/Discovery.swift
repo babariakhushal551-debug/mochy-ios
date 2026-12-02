@@ -53,6 +53,10 @@ struct DiscoveryScreen: View {
         .navigationTitle("Home")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Image("MochyMark").resizable().scaledToFit().frame(width: 25, height: 26)
+                    .foregroundStyle(.primary).accessibilityHidden(true)
+            }
             ToolbarItem(placement: .principal) {
                 Text(username.nonEmpty.map { "Hi, \($0)" } ?? "Mochy").font(.title3.bold())
                     .accessibilityAddTraits(.isHeader)
@@ -106,9 +110,7 @@ struct DiscoveryScreen: View {
                         }.foregroundStyle(.white).padding(20)
                     }
             }
-            .frame(height: 290)
-            .clipShape(RoundedRectangle(cornerRadius: 22))
-            .padding(.horizontal, 20)
+            .frame(height: 355)
         }
     }
 

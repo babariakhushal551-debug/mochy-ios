@@ -8,7 +8,7 @@ The **Build Mochy for iPhone** workflow builds an arm64 iOS app and uploads an I
 
 ## Status
 
-The iPhone app follows Mochy's 8.5.2 Android streaming flow. Home and Explore load live music shelves. Search spans one catalog with track, album, artist, playlist and video results. Playback resolves a stream in the background and can continue with radio. It also includes playlists, likes, listening activity, offline listening, background playback configuration, AirPlay, and synced lyrics. The [Android port audit](ANDROID-PORT-AUDIT.md) documents the rest of the parity work.
+The iPhone app follows Mochy's 8.5.2 Android streaming flow. Home and Explore load live music shelves. Search spans one catalog with track, album, artist, playlist and video results. Tapping a standalone song starts a radio queue with paginated recommendations, using likes, play history and early skips. Albums and playlists preserve their track order. Playback can retry a different stream and find matching recordings from other catalog adapters. It also includes playlists, likes, listening activity, offline listening, background playback configuration, AirPlay, and synced lyrics. The [Android port audit](ANDROID-PORT-AUDIT.md) documents the rest of the parity work.
 
 ## Credits
 

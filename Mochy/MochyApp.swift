@@ -60,7 +60,7 @@ struct MochyHome: View {
                     tabButton("Home", icon: tab == 0 ? "house.fill" : "house", index: 0)
                     tabButton("Search", icon: "magnifyingglass", index: 1)
                     tabButton("Library", icon: tab == 2 ? "rectangle.stack.fill" : "rectangle.stack", index: 2)
-                    tabButton("Profile", icon: tab == 3 ? "person.crop.circle.fill" : "person.crop.circle", index: 3)
+                    tabButton("Profile", icon: nil, index: 3)
                 }
                 .padding(.horizontal, 7).padding(.vertical, 5)
                 .background(.ultraThickMaterial, in: Capsule())
@@ -98,11 +98,14 @@ struct MochyHome: View {
         }
     }
 
-    private func tabButton(_ title: String, icon: String, index: Int) -> some View {
+    private func tabButton(_ title: String, icon: String?, index: Int) -> some View {
         Button {
             tab = index
         } label: {
-            Image(systemName: icon)
+            Group {
+                if let icon { Image(systemName: icon) }
+                else { Image("MochyMark").resizable().scaledToFit().frame(width: 21, height: 22) }
+            }
                 .font(.system(size: 21, weight: tab == index ? .semibold : .regular))
                 .frame(maxWidth: .infinity, minHeight: 43)
                 .background(tab == index ? Color.primary.opacity(0.12) : .clear, in: Capsule())

@@ -62,9 +62,18 @@ jobs:
         run: |
           xcrun swiftc Mochy/Models.swift Mochy/Catalog.swift Checks/LiveCatalog.swift -o build/live-catalog
           build/live-catalog
+      - name: Export the iPhone screenshots
+        if: always()
+        continue-on-error: true
+        run: |
+          if test -d build/SimulatorTests.xcresult; then
+            xcrun xcresulttool export attachments --path build/SimulatorTests.xcresult --output-path build/screenshots
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: Mochy-iOS-Simulator-Tests
-          path: build/SimulatorTests.xcresult
+          path: |
+            build/SimulatorTests.xcresult
+            build/screenshots
           if-no-files-found: ignore
