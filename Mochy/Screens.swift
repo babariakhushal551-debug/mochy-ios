@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 struct SearchScreen: View {
     var openProfile: () -> Void
     var requestFocus: Int
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var query = ""
     @State private var filter = CatalogFilter.all
     @State private var entries: [CatalogEntry] = []
@@ -17,6 +18,12 @@ struct SearchScreen: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 MochyScreenHeader(title: "Search") { ProfileAvatar(action: openProfile) }
+                    .frame(height: query.nonEmpty == nil ? 62 : 0, alignment: .bottom)
+                    .opacity(query.nonEmpty == nil ? 1 : 0)
+                    .clipped()
+                    .accessibilityHidden(query.nonEmpty != nil)
+                    .animation(reduceMotion ? nil : .timingCurve(0.57, 0.53, 0, 1, duration: 0.9),
+                               value: query.nonEmpty == nil)
                 MochySearchField(placeholder: "Search for tracks, albums, lyrics…", identifier: "catalog-search",
                                  text: $query, requestFocus: requestFocus)
                     .padding(.horizontal, MochyUI.margin)
@@ -437,17 +444,7 @@ struct LibraryScreen: View {
     private var importCard: some View {
         Button { showImport = true } label: {
             VStack(alignment: .leading, spacing: 13) {
-                GeometryReader { area in
-                    let names = ["ProviderApple", "ProviderTidal", "ProviderYouTube", "ProviderSpotify", "ProviderApple"]
-                    HStack(spacing: 12) {
-                        ForEach(names.indices, id: \.self) { index in
-                            Image(names[index]).resizable().scaledToFill()
-                                .frame(width: 57, height: 57)
-                                .clipShape(RoundedRectangle(cornerRadius: 15))
-                        }
-                    }
-                    .frame(width: max(area.size.width, 300), alignment: .leading)
-                }.frame(height: 58).accessibilityHidden(true)
+                LibraryProviderMarquee()
                 Text("Import your music here!").font(MochyUI.font(19, .semibold, relative: .headline)).tracking(-0.45)
             }
             .padding(.leading, 20).padding(.vertical, 18)
@@ -884,7 +881,7 @@ struct NowPlayingScreen: View {
                 HStack {
                     Text(time(seeking ?? player.position))
                     Spacer()
-                    Text(time(player.duration))
+                    Text(time(player.duration)).accessibilityIdentifier("playback-duration")
                 }.font(MochyUI.font(11, relative: .caption2)).monospacedDigit().foregroundStyle(.white.opacity(0.72))
             }
         }.foregroundStyle(.white)

@@ -229,6 +229,38 @@ struct MochySectionHeading: View {
     }
 }
 
+// LibraryImport.kt scrolls one set of four services every 10.4 seconds.
+struct LibraryProviderMarquee: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var start = Date()
+    private let providers = ["ProviderSpotify", "ProviderApple", "ProviderTidal", "ProviderYouTube"]
+
+    var body: some View {
+        GeometryReader { area in
+            let setWidth: CGFloat = 70 * CGFloat(providers.count)
+            let sets = Int(ceil(area.size.width / setWidth)) + 1
+            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion || scenePhase != .active)) { frame in
+                let elapsed = max(0, frame.date.timeIntervalSince(start))
+                let travel = reduceMotion ? 0 : setWidth * elapsed.truncatingRemainder(dividingBy: 10.4) / 10.4
+                HStack(spacing: 14) {
+                    ForEach(0..<(sets * providers.count), id: \.self) { index in
+                        Image(providers[index % providers.count]).resizable().scaledToFill()
+                            .frame(width: 56, height: 56)
+                            .clipShape(RoundedRectangle(cornerRadius: 15))
+                    }
+                }
+                .fixedSize(horizontal: true, vertical: false)
+                .offset(x: -travel)
+            }
+        }
+        .frame(height: 56)
+        .clipped()
+        .accessibilityHidden(true)
+        .onAppear { start = Date() }
+    }
+}
+
 struct MochyLoadingDots: View {
     let label: String
     @Environment(\.accessibilityReduceMotion) private var reduceMotion

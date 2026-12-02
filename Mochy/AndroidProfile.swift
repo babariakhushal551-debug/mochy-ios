@@ -2,11 +2,14 @@ import SwiftUI
 
 struct MochyProfileScreen: View {
     @EnvironmentObject private var library: Library
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("username") private var username = ""
     @AppStorage("profile.code") private var code = ""
     @AppStorage("profile.created") private var joined = 0.0
     @State private var edit = false
     @State private var draft = ""
+    @State private var detail = false
+    @Namespace private var profileMotion
     let exportLibrary: () -> Void
 
     private var name: String { username.nonEmpty ?? "Listener" }
@@ -25,6 +28,12 @@ struct MochyProfileScreen: View {
             }.padding(.bottom, 18)
         }
         .scrollIndicators(.hidden)
+        .scaleEffect(detail && !reduceMotion ? 1.14 : 1)
+        .accessibilityHidden(detail)
+        .allowsHitTesting(!detail)
+        .overlay {
+            if detail { profileDetails }
+        }
         .foregroundStyle(.white)
         .background(MochyUI.page.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
@@ -43,20 +52,20 @@ struct MochyProfileScreen: View {
         VStack(alignment: .leading, spacing: 20) {
             MochyGlyph(name: "MochyMark", width: 27, height: 28)
             Text("Hello again, \(name)!").font(MochyUI.font(25, .bold, relative: .title2)).tracking(-0.8)
-            Button(action: presentEdit) {
+            Button { showDetails(true) } label: {
                 VStack(alignment: .leading, spacing: 14) {
                     Text("PROFILE  \(code)").font(.system(size: 9, design: .monospaced))
                         .tracking(0.3).foregroundStyle(.white.opacity(0.56)).lineLimit(1)
+                        .matchedGeometryEffect(id: "number", in: profileMotion, isSource: !detail)
                     HStack(alignment: .center, spacing: 16) {
-                        Circle().fill(.white.opacity(0.13)).frame(width: 82, height: 82)
-                            .overlay {
-                                MochyGlyph(name: "AndroidPerson", width: 26).foregroundStyle(.white.opacity(0.47))
-                            }.accessibilityHidden(true)
+                        identityPhoto(size: 82)
+                            .matchedGeometryEffect(id: "photo", in: profileMotion, isSource: !detail)
                         VStack(alignment: .leading, spacing: 5) {
                             Text("ID CARD OF").font(.system(size: 9, design: .monospaced))
                                 .tracking(1).foregroundStyle(.white.opacity(0.54))
                             HStack(spacing: 5) {
                                 Text(name).font(MochyUI.font(18, .bold)).lineLimit(1)
+                                    .matchedGeometryEffect(id: "name", in: profileMotion, isSource: !detail)
                                 Image(systemName: "pencil").font(.system(size: 11)).foregroundStyle(.white.opacity(0.65))
                             }
                             if joined > 0 {
@@ -70,7 +79,10 @@ struct MochyProfileScreen: View {
                 .padding(20)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color(hex: 0x2D2D2F), in: RoundedRectangle(cornerRadius: 26))
-            }.buttonStyle(.plain).accessibilityLabel("Edit profile")
+            }
+            .opacity(detail ? 0 : 1)
+            .buttonStyle(MochyPressStyle(scale: 0.965))
+            .accessibilityLabel("Open profile")
         }
         .padding(.top, 30).padding(.horizontal, 31).padding(.bottom, 29)
         .background {
@@ -82,6 +94,50 @@ struct MochyProfileScreen: View {
                     .offset(x: 131, y: 25).accessibilityHidden(true)
             }.clipShape(UnevenRoundedRectangle(bottomLeadingRadius: 28, bottomTrailingRadius: 28))
             .ignoresSafeArea(edges: .top)
+        }
+    }
+
+    private var profileDetails: some View {
+        ZStack(alignment: .topLeading) {
+            Color(hex: 0x191919).ignoresSafeArea().transition(.opacity)
+            ProfileDotPattern().stroke(.white.opacity(0.18), lineWidth: 1)
+                .allowsHitTesting(false).accessibilityHidden(true)
+            ScrollView {
+                VStack(spacing: 18) {
+                    identityPhoto(size: 116).matchedGeometryEffect(id: "photo", in: profileMotion)
+                    Text(name).font(MochyUI.font(34, .bold, relative: .largeTitle))
+                        .matchedGeometryEffect(id: "name", in: profileMotion)
+                    Text("PROFILE  \(code)").font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(MochyUI.secondary).matchedGeometryEffect(id: "number", in: profileMotion)
+                    Button("Edit profile", action: presentEdit)
+                        .font(MochyUI.font(14, .semibold))
+                        .padding(.horizontal, 17).frame(height: 39)
+                        .background(.white.opacity(0.15), in: Capsule())
+                        .buttonStyle(MochyPressStyle(scale: 0.95))
+                }
+                .padding(.top, 65)
+                .frame(maxWidth: .infinity)
+            }.scrollIndicators(.hidden)
+            Button { showDetails(false) } label: {
+                Image(systemName: "chevron.left").font(.system(size: 16, weight: .semibold))
+                    .frame(width: 44, height: 44)
+                    .background(.white.opacity(0.12), in: Circle())
+            }.buttonStyle(MochyPressStyle(scale: 0.9)).accessibilityLabel("Back to Mochy")
+                .padding(.leading, 21).padding(.top, 13)
+        }
+        .accessibilityAction(.escape) { showDetails(false) }
+        .transition(.opacity)
+    }
+
+    private func identityPhoto(size: CGFloat) -> some View {
+        Circle().fill(.white.opacity(0.13)).frame(width: size, height: size)
+            .overlay { MochyGlyph(name: "AndroidPerson", width: size * 0.32).foregroundStyle(.white.opacity(0.47)) }
+            .accessibilityHidden(true)
+    }
+
+    private func showDetails(_ show: Bool) {
+        withAnimation(reduceMotion ? nil : .timingCurve(0.2, 0, 0, 1, duration: show ? 0.76 : 0.64)) {
+            detail = show
         }
     }
 

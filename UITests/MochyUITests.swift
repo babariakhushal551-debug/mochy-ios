@@ -41,6 +41,11 @@ final class MochyUITests: XCTestCase {
         app.buttons["tab-profile"].tap()
         XCTAssertTrue(app.staticTexts["Version & about app"].waitForExistence(timeout: 10))
         capture("Mochy Profile", app)
+        app.buttons["Open profile"].tap()
+        XCTAssertTrue(app.buttons["Back to Mochy"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["Edit profile"].exists)
+        app.buttons["Back to Mochy"].tap()
+        XCTAssertTrue(app.staticTexts["Version & about app"].waitForExistence(timeout: 8))
     }
 
     @MainActor
@@ -64,6 +69,11 @@ final class MochyUITests: XCTestCase {
         XCTAssertTrue(app.buttons["close-player"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["Previous track"].exists)
         XCTAssertTrue(app.buttons["Next track"].exists)
+        let duration = app.staticTexts["playback-duration"]
+        let enough = expectation(for: NSPredicate(format: "exists == true AND label MATCHES %@", "3:[234][0-9]"),
+                                 evaluatedWith: duration)
+        wait(for: [enough], timeout: 20)
+        XCTAssertNotEqual(duration.label, "7:06")
         capture("Mochy Flagship", app)
         app.buttons["Lyrics page"].tap()
         XCTAssertTrue(app.buttons["Lyrics options"].waitForExistence(timeout: 15))
