@@ -32,3 +32,7 @@ The audit used the Gradle module graph, main and flavor manifests, phone and TV 
 ## Verification boundaries
 
 The GitHub workflow compiles the iPhone target against Apple's SDK, validates the device architecture and IPA layout, and runs deterministic checks for shared models. Local network behavior, streaming across providers and regions, signing in Sideloadly, actual iPhone playback, lock-screen controls, system interruptions and hardware integrations must be checked with the corresponding device and accounts. The preview cannot be certified as a complete Android port without those checks and the implementation work above.
+
+## Android interface port
+
+Version 0.4.0 uses the supplied Android app's Inter font files, navigation and transport vectors, and import banner artwork. The default portrait Home hero, Search groupings and mood-cover stacks, Library header and filters, profile cards, collection headers, and Flagship player use the Android source as their reference. Android and iOS still draw their own status bars, keyboards, permission dialogs and system sheets. Content and artwork vary with the account and live catalog. Some Android layout variants, animated artwork behaviours, settings routes and styles still lack iOS equivalents.

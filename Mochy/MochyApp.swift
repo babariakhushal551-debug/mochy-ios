@@ -266,10 +266,10 @@ struct TrackRow: View {
         HStack(spacing: 10) {
             Button { if radio { player.startRadio(track) } else { player.start(track, in: context) } } label: {
                 HStack(spacing: 11) {
-                    Cover(track: track, size: 46)
+                    Cover(track: track, size: 39)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(track.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                        Text(track.subtitle.nonEmpty ?? "Track").font(.caption)
+                        Text(track.title).font(MochyUI.font(15, .semibold)).lineLimit(1)
+                        Text(track.subtitle.nonEmpty ?? "Track").font(MochyUI.font(12))
                             .foregroundStyle(.secondary).lineLimit(1)
                     }
                     Spacer(minLength: 0)

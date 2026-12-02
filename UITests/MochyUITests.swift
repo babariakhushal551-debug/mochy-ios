@@ -58,7 +58,7 @@ final class MochyUITests: XCTestCase {
         field.tap()
         field.typeText("https://youtu.be/dQw4w9WgXcQ")
         dialog.buttons["Open"].tap()
-        let mini = app.buttons.containing(NSPredicate(format: "label BEGINSWITH %@", "Now playing")).firstMatch
+        let mini = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Now playing")).firstMatch
         XCTAssertTrue(mini.waitForExistence(timeout: 15))
         mini.tap()
         XCTAssertTrue(app.buttons["close-player"].waitForExistence(timeout: 10))

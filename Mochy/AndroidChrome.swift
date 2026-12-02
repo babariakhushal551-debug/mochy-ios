@@ -187,3 +187,93 @@ struct MochyTransportIcon: View {
         }.accessibilityHidden(true)
     }
 }
+
+struct MochyDetailSurface<Actions: View, Content: View>: View {
+    @Environment(\.dismiss) private var dismiss
+    let title: String
+    let detail: String
+    var artwork: URL? = nil
+    @ViewBuilder var actions: () -> Actions
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        GeometryReader { frame in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    header(height: min(460, max(260, (frame.size.height + frame.safeAreaInsets.top) * 0.56)))
+                    content()
+                }.padding(.bottom, 14)
+            }
+            .scrollIndicators(.hidden)
+            .ignoresSafeArea(edges: artwork == nil ? [] : .top)
+            .overlay(alignment: .topLeading) {
+                Button { dismiss() } label: {
+                    Image(systemName: "chevron.left").font(.system(size: 16, weight: .semibold))
+                        .frame(width: 46, height: 38)
+                        .background(MochyUI.focused.opacity(0.87), in: Capsule())
+                        .frame(minHeight: 44)
+                }.buttonStyle(.plain).accessibilityLabel("Back")
+                    .padding(.leading, MochyUI.margin).padding(.top, 4)
+            }
+        }
+        .foregroundStyle(.white)
+        .background(MochyUI.page.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+        .toolbar(.hidden, for: .tabBar)
+    }
+
+    @ViewBuilder private func header(height: CGFloat) -> some View {
+        if let artwork {
+            GeometryReader { frame in
+                ZStack(alignment: .bottomLeading) {
+                    CatalogArtwork(url: artwork, artist: false)
+                        .frame(width: frame.size.width, height: frame.size.height)
+                        .clipped()
+                    LinearGradient(stops: [.init(color: .black.opacity(0.34), location: 0),
+                                           .init(color: .clear, location: 0.38),
+                                           .init(color: .black.opacity(0.60), location: 0.69),
+                                           .init(color: .black, location: 1)], startPoint: .top, endPoint: .bottom)
+                    titleAndActions
+                }.clipped()
+            }.frame(height: height)
+        } else {
+            titleAndActions.padding(.top, 60)
+        }
+    }
+
+    private var titleAndActions: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text(title).font(MochyUI.font(34, .bold, relative: .largeTitle)).tracking(-1.2)
+                .lineLimit(2).accessibilityAddTraits(.isHeader)
+            if !detail.isEmpty {
+                Text(detail).font(MochyUI.font(13)).foregroundStyle(.white.opacity(0.62)).lineLimit(2)
+            }
+            actions().padding(.top, 9)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, MochyUI.margin).padding(.bottom, 15)
+    }
+}
+
+struct MochyDetailActions: View {
+    let play: () -> Void
+    let shuffle: () -> Void
+
+    var body: some View {
+        HStack(spacing: 9) {
+            Button(action: play) {
+                HStack(spacing: 8) {
+                    MochyTransportIcon(kind: .play, compact: true)
+                    Text("Play").font(MochyUI.font(15, .semibold))
+                }.padding(.horizontal, 16).frame(height: 42)
+                    .foregroundStyle(Color(hex: 0x2F2F2F))
+                    .background(.white.opacity(0.78), in: Capsule())
+            }
+            Button(action: shuffle) {
+                Image(systemName: "shuffle").font(.system(size: 17, weight: .medium))
+                    .frame(width: 42, height: 42)
+                    .background(.white.opacity(0.13), in: Circle())
+            }.accessibilityLabel("Shuffle")
+        }.buttonStyle(.plain)
+    }
+}

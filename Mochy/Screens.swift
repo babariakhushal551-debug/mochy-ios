@@ -233,64 +233,51 @@ struct CollectionScreen: View {
     @State private var saved = false
 
     private var tracks: [Track] { page.entries.compactMap(\.track) }
-    private var entries: [CatalogEntry] { collection.filter == .all ? [] : page.entries }
+    private var listContext: Bool { collection.filter == .albums || collection.filter == .playlists }
 
     var body: some View {
-        List {
-            if let url = collection.artwork {
-                CatalogArtwork(url: url, artist: collection.filter == .artists)
-                    .frame(width: 208, height: 208)
-                    .clipShape(RoundedRectangle(cornerRadius: collection.filter == .artists ? 104 : 17))
-                    .frame(maxWidth: .infinity)
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
-            }
-            if loading {
-                ProgressView("Loading music…").frame(maxWidth: .infinity)
-            } else if let failure {
-                ContentUnavailableView {
-                    Label("Couldn’t open this collection", systemImage: "wifi.exclamationmark")
-                } description: {
-                    Text(failure)
-                } actions: {
-                    Button("Try again") { Task { await load() } }
-                }
-            } else if page.sections.isEmpty && page.entries.isEmpty {
-                ContentUnavailableView("No music found", systemImage: "music.note.list")
-            } else {
-                if let first = tracks.first, collection.filter != .all {
-                    HStack {
-                        Button { player.start(first, in: tracks) } label: { Label("Play", systemImage: "play.fill") }
-                            .buttonStyle(.borderedProminent)
-                        Button("Shuffle", systemImage: "shuffle") {
-                            let mixed = tracks.shuffled()
-                            if let first = mixed.first { player.start(first, in: mixed) }
-                        }.buttonStyle(.bordered)
-                        if collection.filter == .albums || collection.filter == .playlists {
-                            Button(saved ? "Saved" : "Save", systemImage: saved ? "checkmark" : "plus") { save() }
-                                .buttonStyle(.bordered).disabled(saved)
-                        }
-                    }.listRowSeparator(.hidden)
-                }
-                if collection.filter == .artists || collection.filter == .all {
-                    ForEach(page.sections) { shelf in
-                        CatalogRail(title: shelf.title, entries: shelf.entries)
-                            .listRowInsets(EdgeInsets(top: 12, leading: 0, bottom: 10, trailing: 0))
-                            .listRowSeparator(.hidden)
+        MochyDetailSurface(title: collection.title, detail: collection.detail, artwork: collection.artwork) {
+            if let first = tracks.first, collection.filter != .all {
+                HStack(spacing: 9) {
+                    MochyDetailActions(play: { player.start(first, in: tracks) }, shuffle: {
+                        let mixed = tracks.shuffled()
+                        if let item = mixed.first { player.start(item, in: mixed) }
+                    })
+                    if listContext {
+                        Button(action: save) {
+                            Image(systemName: saved ? "checkmark" : "plus")
+                                .font(.system(size: 16, weight: .semibold))
+                                .frame(width: 42, height: 42).background(.white.opacity(0.13), in: Circle())
+                        }.buttonStyle(.plain).disabled(saved).accessibilityLabel(saved ? "Saved" : "Save")
                     }
                 }
-                if collection.filter != .all || page.sections.isEmpty {
-                    ForEach(entries.isEmpty ? page.entries : entries) {
-                        CatalogEntryRow(entry: $0, tracks: tracks, radio: collection.filter != .albums && collection.filter != .playlists)
+            }
+        } content: {
+            if loading {
+                MochyLoadingDots(label: "Loading music").frame(maxWidth: .infinity).frame(height: 100)
+            } else if let failure {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(failure).font(MochyUI.font(14)).foregroundStyle(MochyUI.secondary)
+                    Button("Try again") { Task { await load() } }.font(MochyUI.font(14, .semibold))
+                }.padding(MochyUI.margin)
+            } else if page.sections.isEmpty && page.entries.isEmpty {
+                Text("No music found").font(MochyUI.font(14)).foregroundStyle(MochyUI.secondary)
+                    .padding(MochyUI.margin)
+            } else {
+                if !listContext {
+                    ForEach(page.sections) { shelf in
+                        CatalogRail(title: shelf.title, entries: shelf.entries).padding(.vertical, 10)
+                    }
+                }
+                if listContext || page.sections.isEmpty {
+                    ForEach(page.entries) {
+                        CatalogEntryRow(entry: $0, tracks: tracks, radio: !listContext)
+                            .frame(minHeight: 57).padding(.horizontal, MochyUI.margin)
                     }
                 }
             }
         }
-        .listStyle(.plain)
-        .navigationTitle(collection.title)
-        .navigationBarTitleDisplayMode(.inline)
         .task(id: collection.id + (collection.params ?? "")) { await load() }
-        .refreshable { await load() }
     }
 
     private func load() async {
@@ -437,9 +424,7 @@ struct LibraryScreen: View {
             if recent.isEmpty { shelfEmpty("Music you play will appear here.") }
             else { rows(recent) }
         case .genres:
-            let genres = library.data.saved.compactMap { library.data.tracks[$0] }
-            if genres.isEmpty { shelfEmpty("Add music to start exploring your library.") }
-            else { libraryTile("Artists", icon: "person.crop.circle", tracks: genres, group: .artists) }
+            shelfEmpty("Genres from your library will appear here.")
         case .imported:
             importCard
             let imported = library.data.playlists.filter { $0.imported == true }
@@ -593,17 +578,20 @@ struct TrackList: View {
     let tracks: [Track]
 
     var body: some View {
-        Group {
-            if tracks.isEmpty { ContentUnavailableView("No tracks yet", systemImage: "music.note.list") }
-            else {
-                List {
-                    Button("Play all", systemImage: "play.fill") {
-                        if let first = tracks.first { player.start(first, in: tracks) }
-                    }
-                    ForEach(tracks) { TrackRow(track: $0, context: tracks) }
-                }
+        MochyDetailSurface(title: title, detail: "\(tracks.count) songs") {
+            if let first = tracks.first {
+                MochyDetailActions(play: { player.start(first, in: tracks) }, shuffle: {
+                    let mixed = tracks.shuffled()
+                    if let item = mixed.first { player.start(item, in: mixed) }
+                })
             }
-        }.navigationTitle(title)
+        } content: {
+            if tracks.isEmpty {
+                Text("No tracks yet").font(MochyUI.font(14)).foregroundStyle(MochyUI.secondary).padding(MochyUI.margin)
+            } else {
+                ForEach(tracks) { TrackRow(track: $0, context: tracks).frame(minHeight: 57).padding(.horizontal, MochyUI.margin) }
+            }
+        }
     }
 }
 
@@ -612,40 +600,44 @@ struct PlaylistScreen: View {
     @EnvironmentObject private var player: Player
     let id: UUID
     @State private var rename = false
+    @State private var editing = false
     @State private var name = ""
 
+    private var playlist: Playlist? { library.data.playlists.first { $0.id == id } }
+    private var tracks: [Track] { playlist?.tracks.compactMap { library.data.tracks[$0] } ?? [] }
+
     var body: some View {
-        let playlist = library.data.playlists.first { $0.id == id }
-        let tracks = playlist?.tracks.compactMap { library.data.tracks[$0] } ?? []
-        List {
-            if let first = tracks.first {
-                Button("Play all", systemImage: "play.fill") { player.start(first, in: tracks) }
+        MochyDetailSurface(title: playlist?.name ?? "Playlist", detail: "\(tracks.count) songs",
+                           artwork: tracks.first?.artwork) {
+            HStack(spacing: 9) {
+                if let first = tracks.first {
+                    MochyDetailActions(play: { player.start(first, in: tracks) }, shuffle: {
+                        let mixed = tracks.shuffled()
+                        if let item = mixed.first { player.start(item, in: mixed) }
+                    })
+                }
+                Menu {
+                    Button("Rename", systemImage: "pencil") { name = playlist?.name ?? ""; rename = true }
+                    if !tracks.isEmpty { Button("Edit order", systemImage: "line.3.horizontal") { editing = true } }
+                } label: {
+                    Image(systemName: "ellipsis").frame(width: 42, height: 42)
+                        .background(.white.opacity(0.13), in: Circle())
+                }.buttonStyle(.plain).accessibilityLabel("Playlist options")
+            }
+        } content: {
+            if tracks.isEmpty {
+                Text("Use a track’s menu to add it here.")
+                    .font(MochyUI.font(14)).foregroundStyle(MochyUI.secondary).padding(MochyUI.margin)
             } else {
-                ContentUnavailableView("Empty playlist", systemImage: "music.note.list",
-                                       description: Text("Use a track’s menu to add it here."))
-            }
-            ForEach(tracks) { track in
-                TrackRow(track: track, context: tracks) {
-                    library.change {
-                        if let index = $0.playlists.firstIndex(where: { $0.id == id }) {
-                            $0.playlists[index].tracks.removeAll { $0 == track.id }
+                ForEach(tracks) { track in
+                    TrackRow(track: track, context: tracks) {
+                        library.change {
+                            if let index = $0.playlists.firstIndex(where: { $0.id == id }) {
+                                $0.playlists[index].tracks.removeAll { $0 == track.id }
+                            }
                         }
-                    }
+                    }.frame(minHeight: 57).padding(.horizontal, MochyUI.margin)
                 }
-            }
-            .onMove { source, destination in
-                library.change {
-                    if let index = $0.playlists.firstIndex(where: { $0.id == id }) {
-                        $0.playlists[index].tracks.move(fromOffsets: source, toOffset: destination)
-                    }
-                }
-            }
-        }
-        .navigationTitle(playlist?.name ?? "Playlist")
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) { EditButton() }
-            ToolbarItem(placement: .secondaryAction) {
-                Button("Rename", systemImage: "pencil") { name = playlist?.name ?? ""; rename = true }
             }
         }
         .alert("Rename playlist", isPresented: $rename) {
@@ -658,6 +650,22 @@ struct PlaylistScreen: View {
                 }
             }.disabled(name.nonEmpty == nil)
             Button("Cancel", role: .cancel) {}
+        }
+        .sheet(isPresented: $editing) {
+            NavigationStack {
+                List {
+                    ForEach(tracks) { Text($0.title).font(MochyUI.font(15)) }
+                        .onMove { source, target in
+                            library.change {
+                                if let index = $0.playlists.firstIndex(where: { $0.id == id }) {
+                                    $0.playlists[index].tracks.move(fromOffsets: source, toOffset: target)
+                                }
+                            }
+                        }
+                }.navigationTitle("Edit order")
+                    .environment(\.editMode, .constant(.active))
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { editing = false } } }
+            }
         }
     }
 }
