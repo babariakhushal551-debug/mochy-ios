@@ -203,7 +203,8 @@ private actor MoodArtwork {
             guard let page = try? await Catalog.browsePage(mood.collection) else { return [URL]() }
             var seen = Set<URL>()
             let entries = page.sections.flatMap(\.entries) + page.entries
-            return Array(entries.compactMap(\.artwork).lazy.filter { seen.insert($0).inserted }.prefix(2))
+            let unique = entries.compactMap(\.artwork).filter { seen.insert($0).inserted }
+            return Array(unique.prefix(2))
         }
         requests[mood.id] = request
         let result = await request.value

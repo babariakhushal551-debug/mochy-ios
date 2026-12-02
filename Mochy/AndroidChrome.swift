@@ -33,7 +33,7 @@ struct MochyGlyph: View {
 
     var body: some View {
         Image(name).renderingMode(.template).resizable().scaledToFit()
-            .frame(width: width, height: height ?? width).accessibilityHidden(true)
+            .frame(width: width, height: height ?? width)
     }
 }
 

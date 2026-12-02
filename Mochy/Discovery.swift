@@ -77,15 +77,16 @@ struct DiscoveryScreen: View {
         let shelves = (picked + visibleShelves).flatMap { shelf in
             shelf.entries.prefix(2).map { HeroCard(entry: $0, reason: shelf.title) }
         }
-        return Array((own + shelves).lazy.filter { $0.entry.artwork != nil && seen.insert($0.entry.id).inserted }.prefix(7))
+        let unique = (own + shelves).filter { $0.entry.artwork != nil && seen.insert($0.entry.id).inserted }
+        return Array(unique.prefix(7))
     }
 
     private var seeds: [Track] { ListeningTaste(library.data).seeds(in: library.data) }
 
     private var recent: [Track] {
         var seen = Set<String>()
-        return Array(library.data.history.lazy.filter { seen.insert($0.trackID).inserted }
-            .compactMap { library.data.tracks[$0.trackID] }.prefix(14))
+        let unique = library.data.history.filter { seen.insert($0.trackID).inserted }
+        return Array(unique.lazy.compactMap { library.data.tracks[$0.trackID] }.prefix(14))
     }
 
     private func heroArea(height: CGFloat, topInset: CGFloat) -> some View {
