@@ -718,9 +718,11 @@ struct NowPlayingScreen: View {
     @AppStorage("playerStyle") private var style = "Artwork"
     @State private var panel = Panel.player
     @GestureState private var artworkDrag: CGFloat = 0
+    @GestureState private var pagePull: CGFloat = 0
     @State private var cardTransition = true
     @State private var seeking: Double?
     @State private var sleep = false
+    @Namespace private var playerPageMotion
     private enum Panel: Int, CaseIterable { case player, lyrics, queue }
 
     var body: some View {
@@ -739,8 +741,7 @@ struct NowPlayingScreen: View {
                                 queue.transition(.opacity)
                             }
                         }
-                        .transition(cardTransition && !reduceMotion ? .scale(scale: 0.88, anchor: .bottom)
-                            .combined(with: .offset(y: 105)).combined(with: .opacity) : .opacity)
+                        .transition(cardTransition && !reduceMotion ? .offset(y: 28).combined(with: .opacity) : .opacity)
                     }
                 }
                 Button {
@@ -808,11 +809,12 @@ struct NowPlayingScreen: View {
                     }
                 }
                 .id(track.id)
-                    .frame(width: frame.size.width, height: frame.size.height)
-                    .clipped()
+                .frame(width: frame.size.width, height: frame.size.height)
+                .clipped()
                 .transition(.opacity)
                 .offset(x: reduceMotion ? 0 : artworkDrag * 0.32)
                 .animation(reduceMotion ? nil : .easeInOut(duration: 0.33), value: track.id)
+                .matchedGeometryEffect(id: "artwork", in: playerPageMotion)
                 LinearGradient(stops: [.init(color: .black.opacity(0.34), location: 0),
                                        .init(color: .clear, location: 0.22),
                                        .init(color: .clear, location: 0.63),
@@ -852,6 +854,7 @@ struct NowPlayingScreen: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .transition(.opacity.combined(with: .offset(y: 7)))
                 .animation(reduceMotion ? nil : .easeInOut(duration: 0.28), value: track.id)
+                .matchedGeometryEffect(id: "title-block", in: playerPageMotion)
                 Button { library.change { $0.like(track) } } label: {
                     let liked = library.data.liked.contains(track.id)
                     Image(systemName: liked ? "heart.fill" : "heart")
@@ -910,10 +913,26 @@ struct NowPlayingScreen: View {
             }.font(MochyUI.font(13, .semibold))
         }
         .padding(.horizontal, 17).padding(.top, 17).padding(.bottom, 11)
-        .background(Color(hex: 0x292638).opacity(0.66), in: UnevenRoundedRectangle(topLeadingRadius: 23, topTrailingRadius: 23))
+        .background {
+            UnevenRoundedRectangle(topLeadingRadius: 23, topTrailingRadius: 23)
+                .fill(Color(hex: 0x292638).opacity(0.66))
+                .matchedGeometryEffect(id: "page-surface", in: playerPageMotion)
+        }
         .overlay { UnevenRoundedRectangle(topLeadingRadius: 23, topTrailingRadius: 23).strokeBorder(.white.opacity(0.10)) }
         .buttonStyle(.plain)
-        .gesture(DragGesture(minimumDistance: 26).onEnded { if $0.translation.height < -20 { show(.lyrics) } })
+        .scaleEffect(y: reduceMotion ? 1 : 1 + pagePull / 450, anchor: .bottom)
+        .offset(y: reduceMotion ? 0 : -pagePull * 0.45)
+        .animation(reduceMotion ? nil : .interpolatingSpring(stiffness: 280, damping: 33.47), value: pagePull == 0)
+        .simultaneousGesture(DragGesture(minimumDistance: 18)
+            .updating($pagePull) { drag, state, _ in
+                if abs(drag.translation.height) > abs(drag.translation.width) {
+                    state = min(100, max(0, -drag.translation.height))
+                }
+            }
+            .onEnded { drag in
+                guard abs(drag.translation.height) > abs(drag.translation.width) else { return }
+                if -drag.predictedEndTranslation.height > 61 { show(.lyrics) }
+            })
     }
 
     private var dots: some View {
@@ -933,12 +952,12 @@ struct NowPlayingScreen: View {
     private func playerPage<Content: View>(_ track: Track, title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 17) {
-                Cover(track: track, size: 55)
+                Cover(track: track, size: 55).matchedGeometryEffect(id: "artwork", in: playerPageMotion)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(track.title).font(MochyUI.font(16, .bold)).lineLimit(1)
                         .accessibilityIdentifier("lyrics-track-title")
                     Text(track.artist).font(MochyUI.font(12)).foregroundStyle(.white.opacity(0.72)).lineLimit(1)
-                }
+                }.matchedGeometryEffect(id: "title-block", in: playerPageMotion)
                 Spacer()
             }.padding(.horizontal, 36).padding(.top, 47)
             dots.padding(.leading, 38).padding(.top, 53).padding(.bottom, 16)
@@ -948,6 +967,12 @@ struct NowPlayingScreen: View {
             content()
         }
         .frame(maxHeight: .infinity, alignment: .topLeading)
+        .background {
+            UnevenRoundedRectangle(topLeadingRadius: 23, topTrailingRadius: 23)
+                .fill(Color(hex: 0x292638).opacity(0.09))
+                .matchedGeometryEffect(id: "page-surface", in: playerPageMotion)
+                .allowsHitTesting(false)
+        }
         .simultaneousGesture(DragGesture(minimumDistance: 46).onEnded { value in
             guard abs(value.translation.width) > abs(value.translation.height) else { return }
             if value.translation.width < -70 { show(panel == .lyrics ? .queue : .player) }
@@ -983,8 +1008,8 @@ struct NowPlayingScreen: View {
         cardTransition = page == .player || panel == .player
         let animation: Animation
         if reduceMotion { animation = .easeInOut(duration: 0.16) }
-        else if page == .player { animation = .spring(response: 0.38, dampingFraction: 1) }
-        else if panel == .player { animation = .spring(response: 0.42, dampingFraction: 0.82) }
+        else if page == .player { animation = .interpolatingSpring(stiffness: 280, damping: 33.47) }
+        else if panel == .player { animation = .interpolatingSpring(stiffness: 230, damping: 24.87) }
         else { animation = .timingCurve(0.4, 0, 0.2, 1, duration: 0.42) }
         withAnimation(animation) { panel = page }
     }
