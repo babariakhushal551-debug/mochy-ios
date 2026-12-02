@@ -882,13 +882,13 @@ struct NowPlayingScreen: View {
             Button(action: player.toggle) {
                 Group {
                     if player.loading { MochyLoadingDots(label: "Loading track") }
-                    else { MochyTransportIcon(kind: player.playing ? .pause : .play) }
+                    else { MochyPlayGlyph(playing: player.playing) }
                 }.frame(maxWidth: .infinity, minHeight: 72)
             }.accessibilityLabel(player.playing ? "Pause" : "Play")
             Button { player.next() } label: {
                 MochyTransportIcon(kind: .next).frame(maxWidth: .infinity, minHeight: 72)
             }.accessibilityLabel("Next track")
-        }.buttonStyle(.plain)
+        }.buttonStyle(MochyPressStyle(scale: 0.88))
     }
 
     private var pagesCard: some View {

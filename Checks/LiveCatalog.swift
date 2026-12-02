@@ -28,6 +28,12 @@ struct LiveCatalogChecks {
         guard let track = result.compactMap(\.track).first(where: { $0.id == "yt:dQw4w9WgXcQ" }) else {
             throw MusicError.invalidData
         }
+        if let match = await Catalog.lyrics(for: track) {
+            let parsed = Lyrics(match.text)
+            report("LIVE PASS lyrics from \(match.source), \(parsed.lines.count) timed lines, timing level \(parsed.timingQuality)")
+        } else {
+            report("LIVE FAIL none of the lyrics sources found a usable match")
+        }
         let station = try await Catalog.station(track)
         guard !station.tracks.isEmpty, !station.tracks.contains(where: { $0.id == track.id }) else {
             throw MusicError.invalidData

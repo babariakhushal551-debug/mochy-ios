@@ -1,5 +1,69 @@
 import SwiftUI
 
+struct NavigationHighlight: View {
+    let tab: Int
+    let slot: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var leading: CGFloat?
+    @State private var trailing: CGFloat?
+
+    var body: some View {
+        let start = leading ?? CGFloat(tab)
+        let end = trailing ?? CGFloat(tab)
+        Capsule().fill(Color.white.opacity(0.102))
+            .frame(width: max(0, (end + 1 - start) * slot - 4), height: 48)
+            .offset(x: 8 + start * slot)
+            .onAppear {
+                leading = CGFloat(tab)
+                trailing = CGFloat(tab)
+            }
+            .onChange(of: tab) { previous, current in
+                let lead = Animation.spring(response: 0.24, dampingFraction: 0.82)
+                let trail = Animation.spring(response: 0.37, dampingFraction: 0.82)
+                withAnimation(reduceMotion ? nil : current > previous ? trail : lead) { leading = CGFloat(current) }
+                withAnimation(reduceMotion ? nil : current > previous ? lead : trail) { trailing = CGFloat(current) }
+            }
+    }
+}
+
+struct MochyPressStyle: ButtonStyle {
+    let scale: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? scale : 1)
+            .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.68), value: configuration.isPressed)
+    }
+}
+
+struct MochyPlayGlyph: View {
+    let playing: Bool
+    var compact = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var showsPause: Bool?
+    @State private var squash = 1.0
+
+    var body: some View {
+        MochyTransportIcon(kind: (showsPause ?? playing) ? .pause : .play, compact: compact)
+            .scaleEffect(squash)
+            .task(id: playing) {
+                guard let showsPause, !reduceMotion else {
+                    self.showsPause = playing
+                    squash = 1
+                    return
+                }
+                if showsPause != playing {
+                    withAnimation(.easeIn(duration: 0.11)) { squash = 0.5 }
+                    do { try await Task.sleep(for: .milliseconds(110)) } catch { return }
+                    guard !Task.isCancelled else { return }
+                    self.showsPause = playing
+                }
+                withAnimation(.spring(response: 0.31, dampingFraction: 0.34)) { squash = 1 }
+            }
+    }
+}
+
 // The portrait values are shared by Mochy's Android Search, Library and Settings screens.
 enum MochyUI {
     static let page = Color.black
@@ -163,9 +227,15 @@ struct MochyTransportIcon: View {
     var body: some View {
         Group {
             if compact {
-                MochyGlyph(name: kind == .play ? "ChromePlay" : kind == .pause ? "ChromePause" : "ChromeSkip",
-                           width: kind == .next || kind == .previous ? 19 : 21)
-                    .scaleEffect(x: kind == .previous ? -1 : 1, y: 1)
+                if kind == .next || kind == .previous {
+                    ZStack(alignment: .leading) {
+                        MochyGlyph(name: "TransportSkip", width: 12, height: 14)
+                        MochyGlyph(name: "TransportSkip", width: 12, height: 14).offset(x: 7)
+                    }.frame(width: 19, height: 14, alignment: .leading)
+                        .scaleEffect(x: kind == .previous ? -1 : 1, y: 1)
+                } else {
+                    MochyGlyph(name: kind == .play ? "ChromePlay" : "ChromePause", width: 21)
+                }
             } else {
                 switch kind {
                 case .play:

@@ -32,6 +32,7 @@ struct MochyApp: App {
 struct MochyHome: View {
     @EnvironmentObject private var library: Library
     @EnvironmentObject private var player: Player
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var tab = 0
     @State private var searchFocus = 0
     @State private var lastSearchTap = Date.distantPast
@@ -66,17 +67,7 @@ struct MochyHome: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 6) {
                 miniPlayer
-                HStack(spacing: 0) {
-                    tabButton("Home", icon: tab == 0 ? "NavHomeFilled" : "NavHome", index: 0)
-                    tabButton("Search", icon: tab == 1 ? "NavSearchFilled" : "NavSearch", index: 1)
-                    tabButton("Library", icon: tab == 2 ? "NavLibraryFilled" : "NavLibrary", index: 2)
-                    tabButton("Profile", icon: tab == 3 ? "NavMochyFilled" : "NavMochy", index: 3)
-                }
-                .padding(.horizontal, 8).padding(.vertical, 7)
-                .frame(height: 64)
-                .background(MochyUI.field.opacity(0.93), in: Capsule())
-                .overlay { Capsule().strokeBorder(.white.opacity(0.055)) }
-                .padding(.horizontal, MochyUI.margin)
+                navigationBar
             }
             .padding(.top, 4).padding(.bottom, 5)
             .background(alignment: .bottom) {
@@ -84,6 +75,7 @@ struct MochyHome: View {
                     .ignoresSafeArea(edges: .bottom)
             }
             .foregroundStyle(.white)
+            .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.86), value: player.track != nil)
         }
         .fullScreenCover(isPresented: $showPlayer) { NowPlayingScreen() }
         .fileImporter(isPresented: $showFiles, allowedContentTypes: [.audio, .commaSeparatedText], allowsMultipleSelection: true) { result in
@@ -115,6 +107,32 @@ struct MochyHome: View {
 
     private func openProfile() { tab = 3 }
 
+    private var navigationBar: some View {
+        GeometryReader { geometry in
+            let slot = max(1, (geometry.size.width - 12) / 4)
+            HStack(spacing: 0) {
+                tabButton("Home", icon: "NavHome", index: 0)
+                tabButton("Search", icon: "NavSearch", index: 1)
+                tabButton("Library", icon: "NavLibrary", index: 2)
+                tabButton("Profile", icon: "NavMochy", index: 3)
+            }
+            .padding(.horizontal, 6).frame(height: 64)
+            .background(alignment: .leading) {
+                NavigationHighlight(tab: tab, slot: slot)
+                    .allowsHitTesting(false)
+            }
+            .background(MochyUI.field.opacity(0.93), in: Capsule())
+            .overlay { Capsule().strokeBorder(.white.opacity(0.055)).allowsHitTesting(false) }
+            .clipShape(Capsule())
+            .simultaneousGesture(DragGesture(minimumDistance: 20).onEnded { drag in
+                guard abs(drag.translation.width) > abs(drag.translation.height) else { return }
+                tab = Int((max(0, min(slot * 3.999, drag.location.x - 6)) / slot).rounded(.down))
+            })
+        }
+        .frame(height: 64)
+        .padding(.horizontal, MochyUI.margin)
+    }
+
     private func tabButton(_ title: String, icon: String, index: Int) -> some View {
         Button {
             if index == 1 {
@@ -124,12 +142,16 @@ struct MochyHome: View {
             }
             tab = index
         } label: {
-            MochyGlyph(name: icon, width: index < 2 ? 22 : 24)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(tab == index ? Color.white.opacity(0.102) : .clear, in: Capsule())
-                .foregroundStyle(.white.opacity(tab == index ? 1 : 0.7))
+            ZStack {
+                MochyGlyph(name: icon, width: index < 2 ? 22 : 24).opacity(tab == index ? 0 : 0.7)
+                MochyGlyph(name: icon + "Filled", width: index < 2 ? 22 : 24).opacity(tab == index ? 1 : 0)
+            }
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: tab == index)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(MochyPressStyle(scale: 0.85))
         .accessibilityLabel(title)
         .accessibilityIdentifier("tab-\(title.lowercased())")
         .accessibilityAddTraits(tab == index ? .isSelected : [])
@@ -155,7 +177,7 @@ struct MochyHome: View {
                         MochyLoadingDots(label: "Loading track").frame(width: 40)
                     } else {
                         Button(action: player.toggle) {
-                            MochyTransportIcon(kind: player.playing ? .pause : .play, compact: true).frame(width: 40, height: 44)
+                            MochyPlayGlyph(playing: player.playing, compact: true).frame(width: 40, height: 44)
                         }.accessibilityLabel(player.playing ? "Pause" : "Play")
                     }
                     Button { player.next() } label: {
@@ -166,9 +188,12 @@ struct MochyHome: View {
                 .background(MochyUI.tile.opacity(0.96), in: RoundedRectangle(cornerRadius: 19))
                 .overlay { RoundedRectangle(cornerRadius: 19).strokeBorder(.white.opacity(0.04)) }
                 .simultaneousGesture(DragGesture(minimumDistance: 38).onEnded { gesture in
-                    if gesture.translation.width < -45 { player.next() }
+                    if gesture.translation.height < -47, abs(gesture.translation.height) > abs(gesture.translation.width) {
+                        showPlayer = true
+                    } else if gesture.translation.width < -45 { player.next() }
                     else if gesture.translation.width > 45 { player.previous() }
                 })
+                .transition(.move(edge: .bottom).combined(with: .opacity))
                 .accessibilityIdentifier("miniplayer")
                 .padding(.horizontal, MochyUI.margin)
             }
