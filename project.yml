@@ -16,11 +16,12 @@ targets:
       path: Mochy/Info.plist
       properties:
         CFBundleDisplayName: Mochy
-        CFBundleShortVersionString: "0.3.1"
-        CFBundleVersion: "4"
+        CFBundleShortVersionString: "0.4.0"
+        CFBundleVersion: "5"
         LSRequiresIPhoneOS: true
         UILaunchScreen: {}
         UIBackgroundModes: [audio]
+        UIAppFonts: [inter_regular.ttf, inter_medium.ttf, inter_semibold.ttf, inter_bold.ttf]
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft

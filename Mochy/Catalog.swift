@@ -371,8 +371,21 @@ enum Catalog {
     }
 
     static func youtubeMoods(_ root: [String: Any]) -> [CatalogMood] {
+        let contents = root["contents"] ?? root
+        let grids = renderers(contents, keys: ["gridRenderer"])
+        if !grids.isEmpty {
+            return grids.flatMap { grid in
+                let header = (grid["header"] as? [String: Any])?["gridHeaderRenderer"] as? [String: Any]
+                let label = displayText(header?["title"])
+                return moodItems(grid["items"] ?? [], group: label.isEmpty ? "Moods & moments" : label)
+            }
+        }
+        return moodItems(contents, group: "Moods & moments")
+    }
+
+    private static func moodItems(_ root: Any, group: String) -> [CatalogMood] {
         var seen = Set<String>()
-        return renderers(root["contents"] ?? root, keys: ["musicNavigationButtonRenderer"]).compactMap { item in
+        return renderers(root, keys: ["musicNavigationButtonRenderer"]).compactMap { item in
             guard let command = item["clickCommand"] as? [String: Any],
                   let browse = command["browseEndpoint"] as? [String: Any],
                   let id = browse["browseId"] as? String,
@@ -381,7 +394,7 @@ enum Catalog {
             guard !title.isEmpty else { return nil }
             let color = ((item["solid"] as? [String: Any])?["leftStripeColor"] as? NSNumber)?.uint32Value ?? 0xFF7F61C3
             return CatalogMood(collection: CatalogCollection(id: id, title: title, detail: "", filter: .all,
-                                                               artwork: nil, params: params), color: color)
+                                                               artwork: nil, params: params), color: color, group: group)
         }
     }
 

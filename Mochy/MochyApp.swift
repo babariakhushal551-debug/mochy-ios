@@ -33,6 +33,8 @@ struct MochyHome: View {
     @EnvironmentObject private var library: Library
     @EnvironmentObject private var player: Player
     @State private var tab = 0
+    @State private var searchFocus = 0
+    @State private var lastSearchTap = Date.distantPast
     @State private var showPlayer = false
     @State private var showFiles = false
     @State private var showLink = false
@@ -44,31 +46,44 @@ struct MochyHome: View {
 
     var body: some View {
         TabView(selection: $tab) {
-            NavigationStack { DiscoveryScreen { tab = 1 }.toolbar(.hidden, for: .tabBar) }
+            NavigationStack {
+                DiscoveryScreen(openSearch: { tab = 1 }, openProfile: openProfile)
+                    .toolbar(.hidden, for: .tabBar)
+            }
                 .tabItem { Label("Home", systemImage: "house") }.tag(0)
-            NavigationStack { SearchScreen().toolbar(.hidden, for: .tabBar) }
+            NavigationStack {
+                SearchScreen(openProfile: openProfile, requestFocus: searchFocus).toolbar(.hidden, for: .tabBar)
+            }
                 .tabItem { Label("Search", systemImage: "magnifyingglass") }.tag(1)
-            NavigationStack { LibraryScreen().toolbar { importMenu }.toolbar(.hidden, for: .tabBar) }
+            NavigationStack {
+                LibraryScreen(openProfile: openProfile, importFiles: { showFiles = true }, openLink: { link = ""; showLink = true })
+                    .toolbar(.hidden, for: .tabBar)
+            }
                 .tabItem { Label("Library", systemImage: "rectangle.stack") }.tag(2)
-            NavigationStack { SettingsScreen(exportLibrary: exportLibrary).toolbar(.hidden, for: .tabBar) }
+            NavigationStack { MochyProfileScreen(exportLibrary: exportLibrary).toolbar(.hidden, for: .tabBar) }
                 .tabItem { Label("Profile", systemImage: "person.crop.circle") }.tag(3)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            VStack(spacing: 7) {
+            VStack(spacing: 6) {
                 miniPlayer
-                HStack(spacing: 5) {
-                    tabButton("Home", icon: tab == 0 ? "house.fill" : "house", index: 0)
-                    tabButton("Search", icon: "magnifyingglass", index: 1)
-                    tabButton("Library", icon: tab == 2 ? "rectangle.stack.fill" : "rectangle.stack", index: 2)
-                    tabButton("Profile", icon: nil, index: 3)
+                HStack(spacing: 0) {
+                    tabButton("Home", icon: tab == 0 ? "NavHomeFilled" : "NavHome", index: 0)
+                    tabButton("Search", icon: tab == 1 ? "NavSearchFilled" : "NavSearch", index: 1)
+                    tabButton("Library", icon: tab == 2 ? "NavLibraryFilled" : "NavLibrary", index: 2)
+                    tabButton("Profile", icon: tab == 3 ? "NavMochyFilled" : "NavMochy", index: 3)
                 }
-                .padding(.horizontal, 7).padding(.vertical, 5)
-                .background(.ultraThickMaterial, in: Capsule())
-                .overlay { Capsule().strokeBorder(.primary.opacity(0.075)) }
-                .padding(.horizontal, 14)
+                .padding(.horizontal, 8).padding(.vertical, 7)
+                .frame(height: 64)
+                .background(MochyUI.field.opacity(0.93), in: Capsule())
+                .overlay { Capsule().strokeBorder(.white.opacity(0.055)) }
+                .padding(.horizontal, MochyUI.margin)
             }
-            .padding(.top, 6).padding(.bottom, 3)
-            .background(.bar)
+            .padding(.top, 4).padding(.bottom, 5)
+            .background(alignment: .bottom) {
+                LinearGradient(colors: [.clear, .black.opacity(0.9)], startPoint: .top, endPoint: .bottom)
+                    .ignoresSafeArea(edges: .bottom)
+            }
+            .foregroundStyle(.white)
         }
         .fullScreenCover(isPresented: $showPlayer) { NowPlayingScreen() }
         .fileImporter(isPresented: $showFiles, allowedContentTypes: [.audio, .commaSeparatedText], allowsMultipleSelection: true) { result in
@@ -98,18 +113,21 @@ struct MochyHome: View {
         }
     }
 
-    private func tabButton(_ title: String, icon: String?, index: Int) -> some View {
+    private func openProfile() { tab = 3 }
+
+    private func tabButton(_ title: String, icon: String, index: Int) -> some View {
         Button {
+            if index == 1 {
+                let now = Date()
+                if tab == 1 && now.timeIntervalSince(lastSearchTap) < 0.45 { searchFocus += 1 }
+                lastSearchTap = now
+            }
             tab = index
         } label: {
-            Group {
-                if let icon { Image(systemName: icon) }
-                else { Image("MochyMark").resizable().scaledToFit().frame(width: 21, height: 22) }
-            }
-                .font(.system(size: 21, weight: tab == index ? .semibold : .regular))
-                .frame(maxWidth: .infinity, minHeight: 43)
-                .background(tab == index ? Color.primary.opacity(0.12) : .clear, in: Capsule())
-                .foregroundStyle(tab == index ? .primary : .secondary)
+            MochyGlyph(name: icon, width: index < 2 ? 22 : 24)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(tab == index ? Color.white.opacity(0.102) : .clear, in: Capsule())
+                .foregroundStyle(.white.opacity(tab == index ? 1 : 0.7))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title)
@@ -119,14 +137,14 @@ struct MochyHome: View {
 
     @ViewBuilder private var miniPlayer: some View {
             if let track = player.track {
-                HStack(spacing: 12) {
+                HStack(spacing: 9) {
                     Button { showPlayer = true } label: {
-                        HStack(spacing: 10) {
-                            Cover(track: track, size: 43)
+                        HStack(spacing: 11) {
+                            Cover(track: track, size: 48, width: 78)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(track.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                                Text(track.title).font(MochyUI.font(13, .semibold)).lineLimit(1)
                                 if !track.artist.isEmpty {
-                                    Text(track.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                    Text(track.artist).font(MochyUI.font(11)).foregroundStyle(MochyUI.secondary).lineLimit(1)
                                 }
                             }
                             Spacer(minLength: 0)
@@ -134,40 +152,27 @@ struct MochyHome: View {
                         .contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityLabel("Now playing, \(track.title)")
                     if player.loading {
-                        ProgressView().padding(.horizontal, 7)
+                        MochyLoadingDots(label: "Loading track").frame(width: 40)
                     } else {
                         Button(action: player.toggle) {
-                            Image(systemName: player.playing ? "pause.fill" : "play.fill").frame(width: 44, height: 44)
+                            MochyTransportIcon(kind: player.playing ? .pause : .play, compact: true).frame(width: 40, height: 44)
                         }.accessibilityLabel(player.playing ? "Pause" : "Play")
                     }
                     Button { player.next() } label: {
-                        Image(systemName: "forward.end.fill").frame(width: 38, height: 44)
+                        MochyTransportIcon(kind: .next, compact: true).frame(width: 38, height: 44)
                     }.accessibilityLabel("Next track")
                 }
-                .padding(7)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 15))
-                .overlay { RoundedRectangle(cornerRadius: 15).strokeBorder(.primary.opacity(0.07)) }
+                .padding(.horizontal, 8).frame(minHeight: 64)
+                .background(MochyUI.tile.opacity(0.96), in: RoundedRectangle(cornerRadius: 19))
+                .overlay { RoundedRectangle(cornerRadius: 19).strokeBorder(.white.opacity(0.04)) }
                 .simultaneousGesture(DragGesture(minimumDistance: 38).onEnded { gesture in
                     if gesture.translation.width < -45 { player.next() }
                     else if gesture.translation.width > 45 { player.previous() }
                 })
                 .accessibilityIdentifier("miniplayer")
-                .padding(.horizontal, 12)
-                .padding(.bottom, 3)
+                .padding(.horizontal, MochyUI.margin)
             }
         }
-
-    @ToolbarContentBuilder private var importMenu: some ToolbarContent {
-        ToolbarItem(placement: .topBarTrailing) {
-            if busy { ProgressView().accessibilityLabel("Importing") }
-            else {
-                Menu {
-                    Button("Import from Files", systemImage: "square.and.arrow.down") { showFiles = true }
-                    Button("Open a track link", systemImage: "link") { link = ""; showLink = true }
-                } label: { Label("Add music", systemImage: "plus.circle") }
-            }
-        }
-    }
 
     private func importFiles(_ urls: [URL]) {
         guard !busy else { return }
@@ -222,6 +227,7 @@ struct Cover: View {
     @EnvironmentObject private var library: Library
     let track: Track
     let size: CGFloat
+    var width: CGFloat? = nil
 
     var body: some View {
         Group {
@@ -235,7 +241,7 @@ struct Cover: View {
                 }
             } else { fallback }
         }
-        .frame(width: size, height: size)
+        .frame(width: width ?? size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: size > 80 ? 22 : 8))
         .accessibilityHidden(true)
     }

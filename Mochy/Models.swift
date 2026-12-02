@@ -43,6 +43,7 @@ struct Playlist: Codable, Identifiable {
     var id = UUID()
     var name: String
     var tracks: [String] = []
+    var imported: Bool? = nil
 }
 
 enum CatalogFilter: String, CaseIterable, Identifiable {
@@ -115,6 +116,7 @@ struct CatalogShelf: Codable, Identifiable {
 struct CatalogMood: Identifiable, Codable {
     let collection: CatalogCollection
     let color: UInt32
+    var group: String = "Moods & moments"
     var id: String { collection.id + (collection.params ?? "") }
 }
 
@@ -162,6 +164,7 @@ struct LibraryData: Codable {
     var stationCursor: RadioCursor? = nil
     var skips: [ListeningSkip]? = nil
     var hiddenTracks: Set<String>? = nil
+    var listeningSeconds: Double? = nil
 
     mutating func save(_ track: Track) {
         tracks[track.id] = track

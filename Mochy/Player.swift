@@ -51,6 +51,7 @@ final class Player: ObservableObject {
     private var wantsPlay = false
     private var didLogTrack = false
     private var lastCheckpoint = 0.0
+    private var uncommittedListeningTime = 0.0
     private var shuffledBack: [Int] = []
 
     init(library: Library) {
@@ -270,14 +271,17 @@ final class Player: ObservableObject {
 
     func checkpoint() {
         lastCheckpoint = position
-        library.change {
+        let elapsed = uncommittedListeningTime
+        let saved = library.change {
             for track in queue where $0.tracks[track.id] == nil { $0.tracks[track.id] = track }
             $0.queue = queue.map(\.id)
             $0.currentIndex = index
             $0.position = position.isFinite ? position : 0
             $0.stationSeed = stationSeed?.id
             $0.stationCursor = stationCursor
+            if elapsed > 0 { $0.listeningSeconds = ($0.listeningSeconds ?? 0) + elapsed }
         }
+        if saved { uncommittedListeningTime = 0 }
     }
 
     private func activateAudio() throws {
@@ -422,6 +426,10 @@ final class Player: ObservableObject {
 
     private func clock(_ time: CMTime) {
         guard engine.currentItem?.status == .readyToPlay, time.seconds.isFinite else { return }
+        let delta = time.seconds - position
+        if playing && delta > 0 && delta <= 1.6 {
+            uncommittedListeningTime += delta / max(0.5, Double(speed))
+        }
         position = max(0, time.seconds)
         if let limit = sleepUntil, Date() >= limit { pause(); setSleepTimer(nil) }
         if let track, playing, !didLogTrack, position > 1 {

@@ -4,81 +4,80 @@ import UIKit
 struct DiscoveryScreen: View {
     @EnvironmentObject private var library: Library
     @EnvironmentObject private var player: Player
-    @AppStorage("username") private var username = ""
     @AppStorage("discovery.cache.v1") private var cache = Data()
     @State private var home: [CatalogShelf] = []
     @State private var explore: [CatalogShelf] = []
     @State private var picked: [CatalogShelf] = []
-    @State private var exploring = false
+    @State private var heroIndex = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var loading = false
     @State private var loaded = false
     @State private var failed = false
     var openSearch: () -> Void
+    var openProfile: () -> Void
 
     var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 25) {
-                HStack(spacing: 8) {
-                    CategoryChip(title: "For you", selected: !exploring) { exploring = false }
-                    CategoryChip(title: "Explore", selected: exploring) { exploring = true }
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 20)
-                if let hero { featured(hero) }
-                if !exploring {
-                    if !recent.isEmpty { CatalogRail(title: "Recently played", entries: recent.map(CatalogEntry.track)) }
-                    ForEach(picked) { shelf in
-                        CatalogRail(title: shelf.title, entries: shelf.entries)
-                    }
-                }
-                ForEach(Array(visibleShelves.enumerated()), id: \.offset) { _, shelf in
-                    CatalogRail(title: shelf.title, entries: shelf.entries)
-                }
-                if visibleShelves.isEmpty {
-                    if loading {
-                        ProgressView("Loading music…").frame(maxWidth: .infinity).padding(34)
-                    } else if failed {
-                        ContentUnavailableView {
-                            Label("Couldn’t load music", systemImage: "wifi.exclamationmark")
-                        } actions: {
-                            Button("Try again") { Task { await reload() } }
-                            Button("Search", action: openSearch)
+        GeometryReader { frame in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    heroArea(height: max(320, min(620, (frame.size.height + frame.safeAreaInsets.top) * 0.61)),
+                             topInset: frame.safeAreaInsets.top)
+                    VStack(alignment: .leading, spacing: 25) {
+                        if !recent.isEmpty { CatalogRail(title: "Recently Played", entries: recent.map(CatalogEntry.track)) }
+                        ForEach(picked) { shelf in
+                            CatalogRail(title: shelf.title, entries: shelf.entries)
                         }
-                    }
+                        ForEach(Array(visibleShelves.enumerated()), id: \.offset) { _, shelf in
+                            CatalogRail(title: shelf.title, entries: shelf.entries)
+                        }
+                        if !explore.isEmpty {
+                            NavigationLink {
+                                HomeExploreScreen(shelves: explore)
+                            } label: {
+                                MochyPageCard(title: "Explore", detail: nil, icon: "safari")
+                            }.buttonStyle(.plain)
+                                .padding(.horizontal, MochyUI.margin)
+                        }
+                    }.padding(.bottom, 14)
                 }
             }
-            .padding(.top, 12)
-            .padding(.bottom, 22)
+            .scrollIndicators(.hidden)
+            .ignoresSafeArea(edges: .top)
         }
-        .navigationTitle("Home")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                Image("MochyMark").resizable().scaledToFit().frame(width: 25, height: 26)
-                    .foregroundStyle(.primary).accessibilityHidden(true)
-            }
-            ToolbarItem(placement: .principal) {
-                Text(username.nonEmpty.map { "Hi, \($0)" } ?? "Mochy").font(.title3.bold())
-                    .accessibilityAddTraits(.isHeader)
-            }
-        }
+        .foregroundStyle(.white)
+        .background(MochyUI.page.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
         .refreshable { await reload() }
-        .task {
-            if !loaded { await reload() }
-        }
-        .task(id: seeds.map(\.id)) {
-            await loadPicks(seeds)
+        .task { if !loaded { await reload() } }
+        .task(id: seeds.map(\.id)) { await loadPicks(seeds) }
+        .task(id: heroes.map(\.entry.id)) {
+            heroIndex = 0
+            guard !reduceMotion && heroes.count > 1 else { return }
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .milliseconds(5500)) } catch { return }
+                guard !Task.isCancelled else { return }
+                withAnimation(.easeInOut(duration: 0.5)) { heroIndex = (heroIndex + 1) % max(heroes.count, 1) }
+            }
         }
     }
 
     private var visibleShelves: [CatalogShelf] {
-        if exploring { return explore }
-        return home + explore.filter { $0.title.localizedCaseInsensitiveContains("trending") ||
-                                       $0.title.localizedCaseInsensitiveContains("new albums") }
+        home + explore.filter { $0.title.localizedCaseInsensitiveContains("trending") ||
+                                $0.title.localizedCaseInsensitiveContains("new albums") }
     }
 
-    private var hero: CatalogEntry? {
-        ((!exploring ? picked : []) + visibleShelves).lazy.flatMap(\.entries).first(where: { $0.artwork != nil })
+    private struct HeroCard {
+        let entry: CatalogEntry
+        let reason: String
+    }
+
+    private var heroes: [HeroCard] {
+        var seen = Set<String>()
+        let own = recent.map { HeroCard(entry: .track($0), reason: "Recently played") }
+        let shelves = (picked + visibleShelves).flatMap { shelf in
+            shelf.entries.prefix(2).map { HeroCard(entry: $0, reason: shelf.title) }
+        }
+        return Array((own + shelves).lazy.filter { $0.entry.artwork != nil && seen.insert($0.entry.id).inserted }.prefix(7))
     }
 
     private var seeds: [Track] { ListeningTaste(library.data).seeds(in: library.data) }
@@ -89,28 +88,75 @@ struct DiscoveryScreen: View {
             .compactMap { library.data.tracks[$0.trackID] }.prefix(14))
     }
 
-    private func featured(_ entry: CatalogEntry) -> some View {
-        CatalogEntryAction(entry: entry) {
-            GeometryReader { geometry in
+    private func heroArea(height: CGFloat, topInset: CGFloat) -> some View {
+        ZStack(alignment: .top) {
+            if !heroes.isEmpty {
+                TabView(selection: $heroIndex) {
+                    ForEach(Array(heroes.enumerated()), id: \.element.entry.id) { index, card in
+                        featured(card).tag(index)
+                    }
+                }
+                .tabViewStyle(.page(indexDisplayMode: .never))
+            } else if failed {
+                VStack(spacing: 14) {
+                    Text("Couldn’t load music").font(MochyUI.font(19, .semibold))
+                    Button("Try again") { Task { await reload() } }
+                    Button("Search", action: openSearch)
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                RoundedRectangle(cornerRadius: 0).fill(
+                    LinearGradient(colors: [MochyUI.tileHigh, .black], startPoint: .top, endPoint: .bottom)
+                ).overlay { MochyLoadingDots(label: "Loading music") }
+            }
+            HStack {
+                MochyGlyph(name: "MochyMark", width: 27, height: 28)
+                    .padding(.leading, 3)
+                Spacer()
+                ProfileAvatar(action: openProfile)
+            }
+            .foregroundStyle(.white)
+            .padding(.leading, MochyUI.margin).padding(.trailing, MochyUI.margin - 4)
+            .padding(.top, topInset + 12)
+        }
+        .frame(height: height)
+        .accessibilityIdentifier("mochy-home-hero")
+    }
+
+    private func featured(_ card: HeroCard) -> some View {
+        let entry = card.entry
+        return GeometryReader { geometry in
+            ZStack(alignment: .bottomLeading) {
                 CatalogArtwork(url: entry.artwork, artist: false)
                     .frame(width: geometry.size.width, height: geometry.size.height)
                     .clipped()
-                    .overlay(alignment: .bottomLeading) {
-                        LinearGradient(colors: [.clear, .black.opacity(0.94)], startPoint: .top, endPoint: .bottom)
-                        VStack(alignment: .leading, spacing: 7) {
-                            Text(entry.title).font(.title.bold()).lineLimit(2)
-                            if !entry.detail.isEmpty {
-                                Text(entry.detail).font(.subheadline).lineLimit(1).foregroundStyle(.white.opacity(0.86))
-                            }
-                            Label(entry.track == nil ? "View" : "Play", systemImage: entry.track == nil ? "arrow.right" : "play.fill")
-                                .font(.subheadline.weight(.semibold))
-                                .padding(.horizontal, 15).padding(.vertical, 9)
-                                .background(.white, in: Capsule()).foregroundStyle(.black)
-                                .padding(.top, 4)
-                        }.foregroundStyle(.white).padding(20)
+                LinearGradient(stops: [.init(color: .black.opacity(0.55), location: 0),
+                                       .init(color: .clear, location: 0.36),
+                                       .init(color: .black.opacity(0.35), location: 0.62),
+                                       .init(color: .black, location: 1)],
+                               startPoint: .top, endPoint: .bottom)
+                VStack(alignment: .leading, spacing: 4) {
+                    if !card.reason.isEmpty {
+                        Text(card.reason).font(MochyUI.font(15, .semibold))
+                            .foregroundStyle(.white.opacity(0.69)).lineLimit(1)
                     }
+                    Text(entry.title).font(MochyUI.font(24, .bold, relative: .title2)).tracking(-0.9).lineLimit(2)
+                    CatalogEntryAction(entry: entry) {
+                        HStack(spacing: 5) {
+                            if entry.track != nil { Image(systemName: "play.fill").font(.system(size: 10)) }
+                            Text(entry.track == nil ? "View" : "Play").font(MochyUI.font(14, .semibold))
+                            if entry.track == nil { Image(systemName: "arrow.right").font(.system(size: 11, weight: .medium)) }
+                        }
+                        .foregroundStyle(Color(hex: 0x2F2F2F))
+                        .padding(.horizontal, 16).frame(height: 32)
+                        .background(Color.white.opacity(0.68), in: Capsule())
+                    }
+                    .padding(.top, 7)
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, MochyUI.margin + 7)
+                .padding(.bottom, 40)
             }
-            .frame(height: 355)
+            .clipped()
         }
     }
 
@@ -154,6 +200,21 @@ struct DiscoveryScreen: View {
     }
 }
 
+private struct HomeExploreScreen: View {
+    let shelves: [CatalogShelf]
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(spacing: 25) {
+                ForEach(shelves) { shelf in CatalogRail(title: shelf.title, entries: shelf.entries) }
+            }.padding(.vertical, 18)
+        }
+        .foregroundStyle(.white)
+        .background(MochyUI.page.ignoresSafeArea())
+        .navigationTitle("Explore")
+    }
+}
+
 struct CategoryChip: View {
     let title: String
     let selected: Bool
@@ -161,10 +222,10 @@ struct CategoryChip: View {
 
     var body: some View {
         Button(action: action) {
-            Text(title).font(.subheadline.weight(.semibold))
+            Text(title).font(MochyUI.font(14, .semibold))
                 .padding(.horizontal, 15).padding(.vertical, 9)
-                .foregroundStyle(selected ? Color(uiColor: .systemBackground) : .primary)
-                .background(selected ? Color.primary : Color.primary.opacity(0.09), in: Capsule())
+                .foregroundStyle(selected ? .black : .white)
+                .background(selected ? Color.white : MochyUI.tileHigh, in: Capsule())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -217,10 +278,10 @@ struct CatalogRail: View {
                     }.navigationTitle(title)
                 } label: {
                     HStack {
-                        Text(title).font(.title3.bold())
+                        Text(title).font(MochyUI.font(17, .semibold, relative: .headline))
                         Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                     }
-                }.buttonStyle(.plain).padding(.horizontal, 20)
+                }.buttonStyle(.plain).padding(.horizontal, MochyUI.margin)
             }
             ScrollView(.horizontal) {
                 LazyHStack(alignment: .top, spacing: 13) {
@@ -228,16 +289,16 @@ struct CatalogRail: View {
                         CatalogEntryAction(entry: entry) {
                             VStack(alignment: .leading, spacing: 5) {
                                 CatalogArtwork(url: entry.artwork, artist: entry.isArtist)
-                                    .frame(width: 138, height: 138)
-                                    .clipShape(RoundedRectangle(cornerRadius: entry.isArtist ? 69 : 13))
-                                Text(entry.title).font(.subheadline.weight(.semibold)).lineLimit(2)
+                                    .frame(width: 132, height: 132)
+                                    .clipShape(RoundedRectangle(cornerRadius: entry.isArtist ? 66 : 20))
+                                Text(entry.title).font(MochyUI.font(14, .semibold)).lineLimit(2)
                                 if !entry.detail.isEmpty {
-                                    Text(entry.detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                    Text(entry.detail).font(MochyUI.font(12)).foregroundStyle(MochyUI.secondary).lineLimit(1)
                                 }
-                            }.frame(width: 138, alignment: .leading)
+                            }.frame(width: 132, alignment: .leading)
                         }.accessibilityLabel(entry.title + (entry.detail.isEmpty ? "" : ", " + entry.detail))
                     }
-                }.padding(.horizontal, 20)
+                }.padding(.horizontal, MochyUI.margin)
             }.scrollIndicators(.hidden)
         }
     }
@@ -260,9 +321,9 @@ struct CatalogEntryRow: View {
                         .frame(width: 48, height: 48)
                         .clipShape(RoundedRectangle(cornerRadius: entry.isArtist ? 24 : 7))
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(entry.title).font(.subheadline.weight(.semibold)).lineLimit(2)
+                        Text(entry.title).font(MochyUI.font(14, .semibold)).lineLimit(2)
                         if !entry.detail.isEmpty {
-                            Text(entry.detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            Text(entry.detail).font(MochyUI.font(12)).foregroundStyle(MochyUI.secondary).lineLimit(1)
                         }
                     }
                 }

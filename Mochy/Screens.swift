@@ -3,6 +3,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct SearchScreen: View {
+    var openProfile: () -> Void
+    var requestFocus: Int
     @State private var query = ""
     @State private var filter = CatalogFilter.all
     @State private var entries: [CatalogEntry] = []
@@ -12,63 +14,83 @@ struct SearchScreen: View {
     @State private var moodError = false
 
     var body: some View {
-        List {
-            if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                moodBrowser
-                    .listRowInsets(EdgeInsets(top: 5, leading: 20, bottom: 16, trailing: 20))
-                    .listRowSeparator(.hidden).listRowBackground(Color.clear)
-            } else {
-                ScrollView(.horizontal) {
-                    HStack(spacing: 7) {
-                        ForEach(CatalogFilter.allCases) { option in
-                            CategoryChip(title: option.rawValue, selected: filter == option) { filter = option }
-                        }
-                    }
-                }.scrollIndicators(.hidden).listRowSeparator(.hidden).listRowBackground(Color.clear)
-                if loading {
-                    ProgressView("Searching…").frame(maxWidth: .infinity)
-                } else if let error {
-                    ContentUnavailableView("Search unavailable", systemImage: "wifi.exclamationmark", description: Text(error))
-                } else if entries.isEmpty {
-                    ContentUnavailableView.search(text: query)
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                MochyScreenHeader(title: "Search") { ProfileAvatar(action: openProfile) }
+                MochySearchField(placeholder: "Search for tracks, albums, lyrics…", identifier: "catalog-search",
+                                 text: $query, requestFocus: requestFocus)
+                    .padding(.horizontal, MochyUI.margin)
+                if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    moodBrowser
                 } else {
-                    ForEach(entries) { CatalogEntryRow(entry: $0, tracks: []) }
+                    searchResults
                 }
             }
+            .padding(.top, 18)
+            .padding(.bottom, 18)
         }
-        .listStyle(.plain)
-        .navigationTitle("Search")
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Songs, artists, albums, playlists")
+        .scrollIndicators(.hidden)
+        .scrollDismissesKeyboard(.interactively)
+        .foregroundStyle(.white)
+        .background(MochyUI.page.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
         .task(id: SearchRequest(query: query, filter: filter)) { await search() }
         .task { if moods.isEmpty { await loadMoods() } }
     }
 
-    private var moodBrowser: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Moods & moments").font(.title3.bold()).accessibilityAddTraits(.isHeader)
-            if moodError {
-                Button("Reload moods") { Task { await loadMoods() } }
-            } else if moods.isEmpty {
-                ProgressView().frame(maxWidth: .infinity).padding(28)
-            }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 11)], spacing: 11) {
-                ForEach(moods) { mood in
-                    let color = Color(red: Double((mood.color >> 16) & 255) / 255,
-                                      green: Double((mood.color >> 8) & 255) / 255,
-                                      blue: Double(mood.color & 255) / 255)
-                    NavigationLink {
-                        CollectionScreen(collection: mood.collection)
-                    } label: {
-                        ZStack(alignment: .bottomLeading) {
-                            RoundedRectangle(cornerRadius: 13).fill(
-                                LinearGradient(colors: [color.opacity(0.65), color.opacity(0.22)],
-                                               startPoint: .topTrailing, endPoint: .bottomLeading)
-                            )
-                            Text(mood.collection.title).font(.subheadline.bold())
-                                .multilineTextAlignment(.leading).padding(13)
-                        }.frame(minHeight: 73)
-                    }.buttonStyle(.plain)
+    @ViewBuilder private var moodBrowser: some View {
+        if moodError {
+            Button("Reload moods") { Task { await loadMoods() } }
+                .font(MochyUI.font(15, .semibold)).padding(24)
+        } else if moods.isEmpty {
+            MochyLoadingDots(label: "Loading moods").frame(maxWidth: .infinity).frame(height: 220)
+        }
+        ForEach(groups, id: \.self) { group in
+            VStack(alignment: .leading, spacing: 15) {
+                MochySectionHeading(title: group, divider: true)
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                    ForEach(moods.filter { $0.group == group }) { mood in
+                        NavigationLink {
+                            CollectionScreen(collection: mood.collection)
+                        } label: { AndroidMoodTile(mood: mood) }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(mood.collection.title)
+                    }
                 }
+            }
+            .padding(.horizontal, MochyUI.margin)
+            .padding(.top, 27)
+        }
+    }
+
+    private var groups: [String] {
+        var unique = Set<String>()
+        return moods.map(\.group).filter { unique.insert($0).inserted }
+    }
+
+    @ViewBuilder private var searchResults: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                ForEach(CatalogFilter.allCases) { option in
+                    CategoryChip(title: option.rawValue, selected: filter == option) { filter = option }
+                }
+            }
+            .padding(.horizontal, MochyUI.margin)
+        }
+        .scrollIndicators(.hidden)
+        .padding(.vertical, 17)
+
+        if loading {
+            MochyLoadingDots(label: "Searching").frame(maxWidth: .infinity).frame(height: 110)
+        } else if let error {
+            Text(error).font(MochyUI.font(14)).foregroundStyle(MochyUI.secondary).padding(MochyUI.margin)
+        } else if entries.isEmpty {
+            Text("No results for \(query)").font(MochyUI.font(14)).foregroundStyle(MochyUI.secondary).padding(MochyUI.margin)
+        } else {
+            ForEach(entries) { entry in
+                CatalogEntryRow(entry: entry, tracks: [])
+                    .frame(minHeight: 62)
+                    .padding(.horizontal, MochyUI.margin)
             }
         }
     }
@@ -102,6 +124,102 @@ struct SearchScreen: View {
     private struct SearchRequest: Hashable {
         let query: String
         let filter: CatalogFilter
+    }
+}
+
+private struct AndroidMoodTile: View {
+    let mood: CatalogMood
+    @State private var artwork: [URL] = []
+
+    var body: some View {
+        GeometryReader { geometry in
+            let tilesFit = geometry.size.width >= 130
+            ZStack(alignment: .leading) {
+                MochyUI.tile
+                LinearGradient(colors: [tint.opacity(0.55), tint.opacity(0.16)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                if tilesFit {
+                    ZStack(alignment: .topLeading) {
+                        if let second = artwork.dropFirst().first {
+                            cover(second, size: 44).rotationEffect(.degrees(-24)).offset(x: 1, y: 16)
+                        }
+                        if let first = artwork.first {
+                            cover(first, size: 48).rotationEffect(.degrees(-6)).offset(x: 28, y: 25)
+                        }
+                    }
+                    .frame(width: 84, height: 76)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .padding(.trailing, 2)
+                }
+                Text(mood.collection.title)
+                    .font(MochyUI.font(15, .semibold)).lineLimit(2)
+                    .foregroundStyle(.white)
+                    .padding(.leading, 14).padding(.trailing, tilesFit ? 70 : 12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 14))
+            .contentShape(Rectangle())
+        }
+        .frame(height: 76)
+        .task(id: mood.id) {
+            artwork = await MoodArtwork.shared.covers(for: mood)
+        }
+    }
+
+    private var tint: Color {
+        let value = mood.color
+        if value & 0xFFFFFF == 0 { return Color(hex: 0x3A3A44) }
+        func lift(_ v: UInt32) -> Double {
+            let channel = Double(v & 255)
+            return max(40, min(220, channel + (170 - channel) * 0.45)) / 255
+        }
+        return Color(red: lift(value >> 16), green: lift(value >> 8), blue: lift(value))
+    }
+
+    private func cover(_ url: URL, size: CGFloat) -> some View {
+        AsyncImage(url: url) { phase in
+            if let image = phase.image { image.resizable().scaledToFill() }
+            else { Color.clear }
+        }.frame(width: size, height: size)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .shadow(color: .black.opacity(0.23), radius: 4, x: 0, y: 2)
+            .accessibilityHidden(true)
+    }
+}
+
+private actor MoodArtwork {
+    static let shared = MoodArtwork()
+    private var cached: [String: [URL]] = [:]
+    private var requests: [String: Task<[URL], Never>] = [:]
+    private var permits = 3
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+
+    func covers(for mood: CatalogMood) async -> [URL] {
+        if let result = cached[mood.id] { return result }
+        if let request = requests[mood.id] { return await request.value }
+        let request = Task {
+            await acquire()
+            defer { release() }
+            guard let page = try? await Catalog.browsePage(mood.collection) else { return [URL]() }
+            var seen = Set<URL>()
+            let entries = page.sections.flatMap(\.entries) + page.entries
+            return Array(entries.compactMap(\.artwork).lazy.filter { seen.insert($0).inserted }.prefix(2))
+        }
+        requests[mood.id] = request
+        let result = await request.value
+        requests[mood.id] = nil
+        if !result.isEmpty { cached[mood.id] = result }
+        return result
+    }
+
+    private func acquire() async {
+        if permits > 0 { permits -= 1; return }
+        await withCheckedContinuation { waiting.append($0) }
+    }
+
+    private func release() {
+        if waiting.isEmpty { permits += 1 }
+        else { waiting.removeFirst().resume() }
     }
 }
 
@@ -198,43 +316,48 @@ struct CollectionScreen: View {
 struct LibraryScreen: View {
     @EnvironmentObject private var library: Library
     @State private var query = ""
+    @State private var selected = Shelf.all
     @State private var create = false
     @State private var name = ""
     @State private var delete: Playlist?
+    @State private var showImport = false
+    var openProfile: () -> Void
+    var importFiles: () -> Void
+    var openLink: () -> Void
+
+    private enum Shelf: String, CaseIterable, Identifiable {
+        case all = "All", local = "Local", cached = "Cached", history = "History", genres = "Genres", imported = "Imported"
+        var id: Self { self }
+    }
 
     var body: some View {
-        List {
-            if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                libraryResults
-            } else {
-                Section {
-                    NavigationLink { TrackList(title: "Liked songs", tracks: tracks(library.data.liked)) } label: {
-                        Label("Liked songs", systemImage: "heart")
-                    }
-                    NavigationLink { TrackList(title: "Saved songs", tracks: tracks(library.data.saved)) } label: {
-                        Label("Saved songs", systemImage: "music.note")
-                    }
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 15) {
+                VStack(spacing: 0) {
+                    MochyScreenHeader(title: "Library") { ProfileAvatar(action: openProfile) }
+                    MochySearchField(placeholder: prompt, identifier: "library-search", text: $query)
+                        .padding(.horizontal, MochyUI.margin)
                 }
-                Section("Playlists") {
-                    ForEach(library.data.playlists) { playlist in
-                        playlistLink(playlist)
-                            .swipeActions { Button("Delete", role: .destructive) { delete = playlist } }
+                tabs.padding(.top, 15)
+                VStack(alignment: .leading, spacing: 14) {
+                    if let term = query.nonEmpty {
+                        libraryResults(term)
+                    } else {
+                        shelfContent
                     }
-                    Button("New playlist", systemImage: "plus") { name = ""; create = true }
-                }
-                Section {
-                    NavigationLink {
-                        TrackList(title: "Downloads", tracks: tracks(library.data.saved).filter {
-                            library.fileURL($0.filename ?? library.data.downloads[$0.id]) != nil
-                        })
-                    } label: { Label("Downloads", systemImage: "arrow.down.circle") }
-                    NavigationLink { HistoryScreen() } label: { Label("History", systemImage: "clock") }
-                }
-            }
+                }.padding(.horizontal, MochyUI.margin)
+            }.padding(.top, 18).padding(.bottom, 16)
         }
-        .listStyle(.plain)
-        .navigationTitle("Library")
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search your library")
+        .scrollDismissesKeyboard(.interactively)
+        .scrollIndicators(.hidden)
+        .foregroundStyle(.white)
+        .background(MochyUI.page.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+        .confirmationDialog("Import your music here!", isPresented: $showImport, titleVisibility: .visible) {
+            Button("Import files or playlist CSV") { importFiles() }
+            Button("Open a track link") { openLink() }
+            Button("New playlist") { presentCreate() }
+        }
         .alert("New playlist", isPresented: $create) {
             TextField("Name", text: $name)
             Button("Create") {
@@ -250,38 +373,218 @@ struct LibraryScreen: View {
         }
     }
 
-    private func playlistLink(_ playlist: Playlist) -> some View {
-        NavigationLink { PlaylistScreen(id: playlist.id) } label: {
-            Label(playlist.name, systemImage: "music.note.list")
+    private var prompt: String {
+        switch selected {
+        case .local: return "Search local music"
+        case .cached: return "Search cached music"
+        default: return "Search your library"
         }
     }
 
-    @ViewBuilder private var libraryResults: some View {
-        let value = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let playlists = library.data.playlists.filter { $0.name.localizedCaseInsensitiveContains(value) }
+    private var tabs: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 4) {
+                ForEach(Shelf.allCases) { shelf in
+                    Button { selected = shelf } label: {
+                        Text(shelf.rawValue).font(MochyUI.font(12, .medium, relative: .caption))
+                            .fixedSize().padding(.horizontal, 12).frame(minHeight: 32)
+                            .background(Color(hex: selected == shelf ? 0x3D3D41 : 0x232326), in: Capsule())
+                    }.buttonStyle(.plain).accessibilityAddTraits(selected == shelf ? .isSelected : [])
+                }
+            }
+            .padding(3).background(Color(hex: 0x161618), in: Capsule())
+            .padding(.horizontal, MochyUI.margin)
+        }.scrollIndicators(.hidden)
+    }
+
+    @ViewBuilder private var shelfContent: some View {
+        switch selected {
+        case .all:
+            importCard
+            if library.data.liked.isEmpty && library.data.saved.isEmpty && library.data.playlists.isEmpty {
+                shelfEmpty("Nothing here yet. Import your music above to fill your library.", height: 120)
+            } else {
+                let saved = tracks(library.data.saved)
+                let liked = tracks(library.data.liked)
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 9) {
+                    libraryTile("Liked songs", icon: "heart.fill", tracks: liked)
+                    libraryTile("Songs", icon: "music.note", tracks: saved)
+                    libraryTile("Artists", icon: "person.crop.circle", tracks: saved, group: .artists)
+                    libraryTile("Albums", icon: "square.stack", tracks: saved, group: .albums)
+                }
+                playlistSection(library.data.playlists)
+            }
+        case .local:
+            let local = tracks(library.data.saved).filter { $0.source == .local }
+            if local.isEmpty {
+                Button(action: importFiles) {
+                    MochyPageCard(title: "Import from this phone", detail: "Add music from Files", icon: "folder")
+                }.buttonStyle(.plain)
+                shelfEmpty("Your local music will appear here.")
+            } else {
+                libraryTile("Local songs", icon: "music.note", tracks: local)
+                rows(local)
+            }
+        case .cached:
+            let cached = tracks(library.data.saved).filter { library.fileURL(library.data.downloads[$0.id]) != nil }
+            if cached.isEmpty { shelfEmpty("No cached music yet.") }
+            else { rows(cached) }
+        case .history:
+            NavigationLink { HistoryScreen() } label: {
+                MochyPageCard(title: "History", detail: "Your listening activity", icon: "clock")
+            }.buttonStyle(.plain)
+            let recent = tracks(library.data.history.map(\.trackID))
+            if recent.isEmpty { shelfEmpty("Music you play will appear here.") }
+            else { rows(recent) }
+        case .genres:
+            let genres = library.data.saved.compactMap { library.data.tracks[$0] }
+            if genres.isEmpty { shelfEmpty("Add music to start exploring your library.") }
+            else { libraryTile("Artists", icon: "person.crop.circle", tracks: genres, group: .artists) }
+        case .imported:
+            importCard
+            let imported = library.data.playlists.filter { $0.imported == true }
+            if imported.isEmpty { shelfEmpty("Imported playlists will appear here.") }
+            else { playlistSection(imported) }
+        }
+    }
+
+    private var importCard: some View {
+        Button { showImport = true } label: {
+            VStack(alignment: .leading, spacing: 13) {
+                GeometryReader { area in
+                    let names = ["ProviderApple", "ProviderTidal", "ProviderYouTube", "ProviderSpotify", "ProviderApple"]
+                    HStack(spacing: 12) {
+                        ForEach(names.indices, id: \.self) { index in
+                            Image(names[index]).resizable().scaledToFill()
+                                .frame(width: 57, height: 57)
+                                .clipShape(RoundedRectangle(cornerRadius: 15))
+                        }
+                    }
+                    .frame(width: max(area.size.width, 300), alignment: .leading)
+                }.frame(height: 58).accessibilityHidden(true)
+                Text("Import your music here!").font(MochyUI.font(19, .semibold, relative: .headline)).tracking(-0.45)
+            }
+            .padding(.leading, 20).padding(.vertical, 18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(MochyUI.tile)
+            .clipShape(RoundedRectangle(cornerRadius: 24))
+        }
+        .buttonStyle(.plain).accessibilityIdentifier("library-import")
+        .accessibilityLabel("Import your music here!")
+    }
+
+    private func shelfEmpty(_ title: String, height: CGFloat = 92) -> some View {
+        Text(title).font(MochyUI.font(12)).foregroundStyle(MochyUI.secondary).multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity, minHeight: height)
+    }
+
+    private func playlistSection(_ playlists: [Playlist]) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                MochySectionHeading(title: "Playlists")
+                Button(action: presentCreate) {
+                    Image(systemName: "plus").frame(width: 42, height: 42)
+                }.buttonStyle(.plain).accessibilityLabel("New playlist")
+            }
+            ForEach(playlists) { playlist in
+                NavigationLink { PlaylistScreen(id: playlist.id) } label: { playlistLabel(playlist) }
+                    .buttonStyle(.plain)
+                    .contextMenu {
+                        Button("Delete playlist", role: .destructive) { delete = playlist }
+                    }
+            }
+        }
+    }
+
+    private func playlistLabel(_ playlist: Playlist) -> some View {
+        HStack(spacing: 13) {
+            if let song = playlist.tracks.first.flatMap({ library.data.tracks[$0] }) {
+                Cover(track: song, size: 52)
+            } else {
+                Image(systemName: "music.note.list").frame(width: 52, height: 52)
+                    .background(MochyUI.tileHigh, in: RoundedRectangle(cornerRadius: 9))
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(playlist.name).font(MochyUI.font(15, .semibold)).lineLimit(1)
+                Text("\(playlist.tracks.count) songs").font(MochyUI.font(12)).foregroundStyle(MochyUI.secondary)
+            }
+            Spacer()
+        }.contentShape(Rectangle())
+    }
+
+    private func libraryTile(_ title: String, icon: String, tracks: [Track], group: CatalogFilter? = nil) -> some View {
+        NavigationLink {
+            if let group { GroupedLibrary(title: title, tracks: tracks, group: group) }
+            else { TrackList(title: title, tracks: tracks) }
+        } label: {
+            ZStack(alignment: .bottomLeading) {
+                RoundedRectangle(cornerRadius: 17).fill(MochyUI.tileHigh)
+                if let artwork = tracks.first?.artwork {
+                    CatalogArtwork(url: artwork, artist: false)
+                        .frame(width: 62, height: 62).clipShape(RoundedRectangle(cornerRadius: 9))
+                        .rotationEffect(.degrees(9))
+                        .frame(maxWidth: .infinity, alignment: .trailing).padding(.trailing, 7)
+                        .opacity(0.66)
+                }
+                VStack(alignment: .leading, spacing: 9) {
+                    Image(systemName: icon).font(.system(size: 15, weight: .semibold))
+                    Text(title).font(MochyUI.font(15, .semibold))
+                }.padding(13)
+            }.frame(minHeight: 88)
+            .clipShape(RoundedRectangle(cornerRadius: 17))
+        }.buttonStyle(.plain)
+    }
+
+    @ViewBuilder private func libraryResults(_ term: String) -> some View {
+        let playlists = library.data.playlists.filter { $0.name.localizedCaseInsensitiveContains(term) }
         let ids = library.data.liked + library.data.saved + library.data.playlists.flatMap(\.tracks)
-        let matches = tracks(ids).filter {
-            ($0.title + " " + $0.subtitle).localizedCaseInsensitiveContains(value)
-        }
-        var seen = Set<String>()
-        let songs = matches.filter { seen.insert($0.id).inserted }
-        if playlists.isEmpty && songs.isEmpty {
-            ContentUnavailableView.search(text: value)
+        let matches = tracks(ids).filter { ($0.title + " " + $0.subtitle).localizedCaseInsensitiveContains(term) }
+        if playlists.isEmpty && matches.isEmpty {
+            shelfEmpty("No results for \(term)")
         } else {
-            if !playlists.isEmpty {
-                Section("Playlists") {
-                    ForEach(playlists) { playlistLink($0) }
-                }
-            }
-            if !songs.isEmpty {
-                Section("Songs") {
-                    ForEach(songs) { TrackRow(track: $0, context: songs) }
-                }
+            if !playlists.isEmpty { playlistSection(playlists) }
+            if !matches.isEmpty {
+                MochySectionHeading(title: "Songs")
+                rows(matches)
             }
         }
     }
 
-    private func tracks(_ ids: [String]) -> [Track] { ids.compactMap { library.data.tracks[$0] } }
+    private func rows(_ entries: [Track]) -> some View {
+        ForEach(entries) { TrackRow(track: $0, context: entries).frame(minHeight: 60) }
+    }
+
+    private func tracks(_ ids: [String]) -> [Track] {
+        var seen = Set<String>()
+        return ids.filter { seen.insert($0).inserted }.compactMap { library.data.tracks[$0] }
+    }
+
+    private func presentCreate() {
+        name = ""
+        create = true
+    }
+}
+
+private struct GroupedLibrary: View {
+    let title: String
+    let tracks: [Track]
+    let group: CatalogFilter
+
+    var body: some View {
+        let groups = Dictionary(grouping: tracks) { track in group == .albums ? track.album ?? "" : track.artist }
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 11) {
+                ForEach(groups.keys.filter { !$0.isEmpty }.sorted(), id: \.self) { name in
+                    if let items = groups[name] {
+                        NavigationLink { TrackList(title: name, tracks: items) } label: {
+                            MochyPageCard(title: name, detail: "\(items.count) songs",
+                                          icon: group == .albums ? "square.stack" : "person.crop.circle")
+                        }.buttonStyle(.plain)
+                    }
+                }
+            }.padding(MochyUI.margin)
+        }.background(MochyUI.page.ignoresSafeArea()).navigationTitle(title)
+    }
 }
 
 struct TrackList: View {
@@ -401,263 +704,303 @@ struct HistoryScreen: View {
     }
 }
 
-struct SettingsScreen: View {
-    @EnvironmentObject private var player: Player
-    @AppStorage("username") private var username = ""
-    @AppStorage("appearance") private var appearance = "Dark"
-    @AppStorage("playerStyle") private var playerStyle = "Artwork"
-    let exportLibrary: () -> Void
-
-    var body: some View {
-        Form {
-            Section("Profile") {
-                TextField("Display name", text: $username)
-                NavigationLink { HistoryScreen() } label: { Label("Listening activity", systemImage: "chart.bar") }
-            }
-            Section("Appearance") {
-                Picker("Theme", selection: $appearance) {
-                    ForEach(["System", "Light", "Dark"], id: \.self) { Text($0) }
-                }
-                Picker("Player style", selection: $playerStyle) {
-                    ForEach(["Artwork", "Compact"], id: \.self) { Text($0) }
-                }
-            }
-            Section("Library") {
-                Button("Export liked songs and playlists", systemImage: "square.and.arrow.up", action: exportLibrary)
-            }
-            Section("Playback") {
-                Toggle("Autoplay similar music", isOn: $player.autoplay)
-            }
-            Section("About") {
-                LabeledContent("Build", value: "Online catalog")
-                Text("Mochy Music by realidkroo. Based on ViviMusic and Metrolist. Licensed under GPL-3.0.")
-                Link("Original project", destination: URL(string: "https://github.com/realidkroo/mochy-music")!)
-                Link("iOS source and credits", destination: URL(string: "https://github.com/babariakhushal551-debug/mochy-ios")!)
-            }
-        }.navigationTitle("Profile")
-    }
-}
-
 struct NowPlayingScreen: View {
     @EnvironmentObject private var player: Player
     @EnvironmentObject private var library: Library
     @Environment(\.dismiss) private var dismiss
     @AppStorage("playerStyle") private var style = "Artwork"
-    @State private var panel: Panel = .player
+    @State private var panel = Panel.player
     @State private var seeking: Double?
     @State private var sleep = false
-    private enum Panel: String, CaseIterable { case player = "Player", lyrics = "Lyrics", queue = "Queue" }
+    private enum Panel: Int, CaseIterable { case player, lyrics, queue }
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 12) {
-                if panel != .player {
-                    Picker("Now Playing section", selection: $panel) {
-                        ForEach(Panel.allCases, id: \.self) { Text($0.rawValue) }
-                    }.pickerStyle(.segmented).padding(.horizontal, 18)
-                }
+        GeometryReader { frame in
+            ZStack(alignment: .top) {
+                backdrop.ignoresSafeArea()
                 if let track = player.track {
                     switch panel {
-                    case .player: playerBody(track)
-                    case .lyrics: LyricsView(track: track).id(track.id)
-                    case .queue: queue
-                    }
-                } else { ContentUnavailableView("Nothing playing", systemImage: "music.note") }
-            }
-            .background {
-                if let track = player.track, panel == .player {
-                    GeometryReader { geo in
-                        CatalogArtwork(url: track.artwork, artist: false)
-                            .frame(width: geo.size.width, height: geo.size.height * 0.78)
-                            .clipped().blur(radius: 65)
-                            .overlay {
-                                LinearGradient(colors: [Color(uiColor: .systemBackground).opacity(0.57),
-                                                        Color(uiColor: .systemBackground)],
-                                               startPoint: .top, endPoint: .bottom)
-                            }
-                    }.ignoresSafeArea()
-                }
-            }
-            .navigationTitle("Now playing")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) { Button("Done") { dismiss() } }
-                ToolbarItem(placement: .topBarTrailing) {
-                    if panel == .queue { EditButton() }
-                    else if panel == .player {
-                        Menu {
-                            ForEach([Float(0.75), 1, 1.25, 1.5, 2], id: \.self) { rate in
-                                Button(rate.formatted() + "×") { player.speed = rate }
-                            }
-                        } label: { Label("Playback speed", systemImage: "ellipsis.circle") }
+                    case .player: flagship(track, frame: frame)
+                    case .lyrics: playerPage(track, title: "Lyrics") { LyricsView(track: track).id(track.id) }
+                    case .queue: playerPage(track, title: "Queue") { queue }
                     }
                 }
-            }
-            .confirmationDialog("Sleep timer", isPresented: $sleep) {
-                ForEach([5, 15, 30, 45, 60], id: \.self) { value in
-                    Button("\(value) minutes") { player.setSleepTimer(value) }
+                Button { dismiss() } label: {
+                    Capsule().fill(Color.white.opacity(0.28)).frame(width: 58, height: 4)
+                        .frame(width: 80, height: 35).contentShape(Rectangle())
                 }
-                if player.sleepUntil != nil { Button("Turn off timer", role: .destructive) { player.setSleepTimer(nil) } }
-                Button("Cancel", role: .cancel) {}
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close player")
+                .accessibilityIdentifier("close-player")
+                .padding(.top, 0)
             }
-        }
-    }
-
-    private func playerBody(_ track: Track) -> some View {
-        GeometryReader { frame in
-            ScrollView {
-                VStack(spacing: 19) {
-                    albumStage(track, height: min(frame.size.height * 0.57, 472))
-                    labelsAndProgress(track)
-                        .padding(.horizontal, 23)
-                    transport
-                        .padding(.horizontal, 28)
-                    playerTools
-                        .padding(.horizontal, 20)
-                        .padding(.bottom, 24)
-                }
-                .frame(maxWidth: 520)
-                .frame(maxWidth: .infinity)
-            }
-            .scrollIndicators(.hidden)
-        }
-    }
-
-    private func albumStage(_ track: Track, height: CGFloat) -> some View {
-        GeometryReader { imageFrame in
-            let width = imageFrame.size.width
-            ZStack(alignment: .bottom) {
-                Color(uiColor: .systemBackground)
-                CatalogArtwork(url: track.artwork, artist: false)
-                    .frame(width: width, height: height)
-                    .clipped()
-                LinearGradient(colors: [.clear, .clear, Color(uiColor: .systemBackground)],
-                               startPoint: .top, endPoint: .bottom)
-                    .allowsHitTesting(false)
-            }
-            .overlay {
-                if style == "Compact" {
-                    Cover(track: track, size: min(width - 32, 230))
-                }
-            }
-            .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 40).onEnded { value in
-                if value.translation.width < -55 { player.next() }
-                else if value.translation.width > 55 { player.previous() }
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .simultaneousGesture(DragGesture(minimumDistance: 39).onEnded { drag in
+                if drag.startLocation.y < 85, drag.translation.height > 75,
+                   abs(drag.translation.width) < 44 { dismiss() }
             })
         }
-        .frame(height: max(120, height))
+        .confirmationDialog("Sleep timer", isPresented: $sleep) {
+            ForEach([5, 15, 30, 45, 60], id: \.self) { value in
+                Button("\(value) minutes") { player.setSleepTimer(value) }
+            }
+            if player.sleepUntil != nil { Button("Turn off timer", role: .destructive) { player.setSleepTimer(nil) } }
+            Button("Cancel", role: .cancel) {}
+        }
+        .onChange(of: player.track?.id) { _, _ in seeking = nil }
+    }
+
+    private var backdrop: some View {
+        GeometryReader { frame in
+            ZStack {
+                Color(hex: 0x252034)
+                if let art = player.track?.artwork {
+                    CatalogArtwork(url: art, artist: false)
+                        .frame(width: frame.size.width, height: frame.size.height)
+                        .clipped().blur(radius: 75)
+                        .saturation(0.62)
+                        .opacity(0.29)
+                }
+                LinearGradient(colors: [.black.opacity(0.42), Color(hex: 0x1C1925).opacity(0.64)],
+                               startPoint: .top, endPoint: .bottom)
+            }
+        }.accessibilityHidden(true)
+    }
+
+    private func flagship(_ track: Track, frame: GeometryProxy) -> some View {
+        let totalHeight = frame.size.height + frame.safeAreaInsets.top + frame.safeAreaInsets.bottom
+        let artHeight = max(225, min(585, totalHeight * 0.54))
+        return ScrollView {
+            VStack(spacing: 0) {
+                artwork(track, height: artHeight)
+                labelsAndProgress(track)
+                    .padding(.horizontal, 32)
+                    .padding(.top, -2)
+                transport
+                    .padding(.horizontal, 34)
+                    .padding(.top, max(20, totalHeight * 0.069))
+                    .padding(.bottom, max(37, totalHeight * 0.08))
+                pagesCard
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, 10)
+            }
+            .frame(maxWidth: 620)
+            .frame(maxWidth: .infinity)
+        }
+        .scrollIndicators(.hidden)
+        .ignoresSafeArea(edges: .top)
+    }
+
+    private func artwork(_ track: Track, height: CGFloat) -> some View {
+        GeometryReader { frame in
+            ZStack {
+                CatalogArtwork(url: track.artwork, artist: false)
+                    .frame(width: frame.size.width, height: frame.size.height)
+                    .clipped()
+                LinearGradient(stops: [.init(color: .black.opacity(0.34), location: 0),
+                                       .init(color: .clear, location: 0.22),
+                                       .init(color: .clear, location: 0.63),
+                                       .init(color: Color(hex: 0x1B1924).opacity(0.94), location: 0.99)],
+                               startPoint: .top, endPoint: .bottom)
+                    .allowsHitTesting(false)
+                if style == "Compact" { Cover(track: track, size: min(max(1, frame.size.width - 48), 235)) }
+            }
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 42).onEnded { drag in
+                if drag.translation.width < -56 { player.next() }
+                else if drag.translation.width > 56 { player.previous() }
+            })
+        }
+        .frame(height: height)
+        .accessibilityIdentifier("flagship-artwork")
     }
 
     private func labelsAndProgress(_ track: Track) -> some View {
-        VStack(spacing: 12) {
-            HStack(alignment: .center) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(track.title).font(.title2.bold()).lineLimit(2)
+        VStack(spacing: 10) {
+            HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(track.title).font(MochyUI.font(23, .bold, relative: .title2)).tracking(-0.7).lineLimit(1)
                     if !track.artist.isEmpty {
-                        Text(track.artist).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                        Text(track.artist).font(MochyUI.font(16)).foregroundStyle(.white.opacity(0.73)).lineLimit(1)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                Button {
-                    library.change { $0.like(track) }
-                } label: {
+                Button { library.change { $0.like(track) } } label: {
                     let liked = library.data.liked.contains(track.id)
                     Image(systemName: liked ? "heart.fill" : "heart")
-                        .font(.title3)
-                        .frame(width: 44, height: 44)
-                        .background(.primary.opacity(0.08), in: Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(library.data.liked.contains(track.id) ? "Unlike" : "Like")
+                        .font(.system(size: 16, weight: .medium)).frame(width: 34, height: 34)
+                        .background(.white.opacity(0.14), in: Circle()).frame(minWidth: 40, minHeight: 42)
+                }.buttonStyle(.plain).accessibilityLabel(library.data.liked.contains(track.id) ? "Unlike" : "Like")
+                Menu {
+                    Button("Lyrics") { show(.lyrics) }
+                    Button("Queue") { show(.queue) }
+                    Button(player.shuffle ? "Turn shuffle off" : "Shuffle") { player.shuffle.toggle() }
+                    Button("Repeat \(player.repeatMode.rawValue)") { cycleRepeat() }
+                    Button("Sleep timer") { sleep = true }
+                    Menu("Playback speed") {
+                        ForEach([Float(0.75), 1, 1.25, 1.5, 2], id: \.self) { rate in
+                            Button(rate.formatted() + "×") { player.speed = rate }
+                        }
+                    }
+                } label: {
+                    Image(systemName: "chevron.up")
+                        .font(.system(size: 13, weight: .semibold)).frame(width: 34, height: 34)
+                        .background(.white.opacity(0.14), in: Circle()).frame(minWidth: 40, minHeight: 42)
+                }.buttonStyle(.plain).accessibilityLabel("Playback options")
             }
-            VStack(spacing: 2) {
-                Slider(value: Binding(get: { min(seeking ?? player.position, max(1, player.duration)) },
-                                      set: { seeking = $0 }), in: 0...max(1, player.duration)) { editing in
-                    if !editing, let seeking { player.seek(seeking); self.seeking = nil }
-                }.disabled(player.duration <= 0).accessibilityLabel("Playback position").tint(.primary)
+            VStack(spacing: 1) {
+                MochySeekBar(value: seeking ?? player.position, duration: player.duration, editing: { seeking = $0 },
+                             commit: { value in player.seek(value); seeking = nil })
                 HStack {
                     Text(time(seeking ?? player.position))
                     Spacer()
                     Text(time(player.duration))
-                }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                }.font(MochyUI.font(11, relative: .caption2)).monospacedDigit().foregroundStyle(.white.opacity(0.72))
             }
-        }
+        }.foregroundStyle(.white)
     }
 
     private var transport: some View {
-        HStack {
+        HStack(spacing: 0) {
             Button(action: player.previous) {
-                Image(systemName: "backward.fill")
-                    .font(.system(size: 36, weight: .bold))
-                    .frame(maxWidth: .infinity, minHeight: 60)
+                MochyTransportIcon(kind: .previous).frame(maxWidth: .infinity, minHeight: 72)
             }.accessibilityLabel("Previous track")
             Button(action: player.toggle) {
                 Group {
-                    if player.loading { ProgressView() }
-                    else { Image(systemName: player.playing ? "pause.fill" : "play.fill").font(.system(size: 40, weight: .bold)) }
-                }.frame(maxWidth: .infinity, minHeight: 64)
+                    if player.loading { MochyLoadingDots(label: "Loading track") }
+                    else { MochyTransportIcon(kind: player.playing ? .pause : .play) }
+                }.frame(maxWidth: .infinity, minHeight: 72)
             }.accessibilityLabel(player.playing ? "Pause" : "Play")
             Button { player.next() } label: {
-                Image(systemName: "forward.fill")
-                    .font(.system(size: 36, weight: .bold))
-                    .frame(maxWidth: .infinity, minHeight: 60)
+                MochyTransportIcon(kind: .next).frame(maxWidth: .infinity, minHeight: 72)
             }.accessibilityLabel("Next track")
         }.buttonStyle(.plain)
     }
 
-    private var playerTools: some View {
-        HStack(spacing: 0) {
-            Button { player.shuffle.toggle() } label: {
-                Image(systemName: "shuffle").foregroundStyle(player.shuffle ? Color.accentColor : .secondary)
-                    .frame(maxWidth: .infinity, minHeight: 44)
-            }.accessibilityLabel("Shuffle").accessibilityValue(player.shuffle ? "On" : "Off")
-            Button {
-                switch player.repeatMode {
-                case .off: player.repeatMode = .all
-                case .all: player.repeatMode = .one
-                case .one: player.repeatMode = .off
+    private var pagesCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            dots
+            HStack(spacing: 12) {
+                Button { show(.lyrics) } label: { Label("Lyrics", systemImage: "quote.bubble").frame(maxWidth: .infinity) }
+                Button { show(.queue) } label: { Label("Queue", systemImage: "list.bullet").frame(maxWidth: .infinity) }
+                RoutePicker().frame(width: 39, height: 42).accessibilityLabel("AirPlay")
+            }.font(MochyUI.font(13, .semibold))
+        }
+        .padding(.horizontal, 17).padding(.top, 17).padding(.bottom, 11)
+        .background(Color(hex: 0x292638).opacity(0.66), in: UnevenRoundedRectangle(topLeadingRadius: 23, topTrailingRadius: 23))
+        .overlay { UnevenRoundedRectangle(topLeadingRadius: 23, topTrailingRadius: 23).strokeBorder(.white.opacity(0.10)) }
+        .buttonStyle(.plain)
+        .gesture(DragGesture(minimumDistance: 26).onEnded { if $0.translation.height < -20 { show(.lyrics) } })
+    }
+
+    private var dots: some View {
+        HStack(spacing: 7) {
+            ForEach(Panel.allCases, id: \.rawValue) { item in
+                Button { show(item) } label: {
+                    Circle().fill(.white.opacity(item == panel ? 0.98 : 0.28))
+                        .frame(width: item == panel ? 8 : 6, height: item == panel ? 8 : 6)
+                        .frame(width: 13, height: 18)
+                }.buttonStyle(.plain)
+                    .accessibilityLabel(item == .player ? "Player" : item == .lyrics ? "Lyrics page" : "Queue page")
+                    .accessibilityAddTraits(item == panel ? .isSelected : [])
+            }
+        }
+    }
+
+    private func playerPage<Content: View>(_ track: Track, title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 17) {
+                Cover(track: track, size: 55)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(track.title).font(MochyUI.font(16, .bold)).lineLimit(1)
+                    Text(track.artist).font(MochyUI.font(12)).foregroundStyle(.white.opacity(0.72)).lineLimit(1)
                 }
-            } label: {
-                Image(systemName: player.repeatMode == .one ? "repeat.1" : "repeat")
-                    .foregroundStyle(player.repeatMode == .off ? .secondary : Color.accentColor)
-                    .frame(maxWidth: .infinity, minHeight: 44)
-            }.accessibilityLabel("Repeat").accessibilityValue(player.repeatMode.rawValue)
-            Button { panel = .lyrics } label: {
-                Image(systemName: "quote.bubble").frame(maxWidth: .infinity, minHeight: 44)
-            }.accessibilityLabel("Lyrics")
-            Button { panel = .queue } label: {
-                Image(systemName: "list.bullet").frame(maxWidth: .infinity, minHeight: 44)
-            }.accessibilityLabel("Queue")
-            Button { sleep = true } label: {
-                Image(systemName: player.sleepUntil == nil ? "moon" : "moon.fill")
-                    .frame(maxWidth: .infinity, minHeight: 44)
-            }.accessibilityLabel("Sleep timer")
-            RoutePicker().frame(width: 39, height: 44).accessibilityLabel("AirPlay")
-        }.font(.headline).buttonStyle(.plain)
+                Spacer()
+            }.padding(.horizontal, 36).padding(.top, 47)
+            dots.padding(.leading, 38).padding(.top, 53).padding(.bottom, 16)
+            if panel == .queue {
+                Text(title).font(MochyUI.font(21, .semibold)).padding(.horizontal, 36).padding(.bottom, 8)
+            }
+            content()
+        }
+        .frame(maxHeight: .infinity, alignment: .topLeading)
+        .gesture(DragGesture(minimumDistance: 46).onEnded { value in
+            if value.translation.width < -70 { show(panel == .lyrics ? .queue : .player) }
+            else if value.translation.width > 70 { show(panel == .queue ? .lyrics : .player) }
+        })
     }
 
     private var queue: some View {
-        List {
-            ForEach(Array(player.queue.enumerated()), id: \.offset) { index, track in
-                Button { player.select(index) } label: {
-                    HStack {
-                        Cover(track: track, size: 42)
-                        VStack(alignment: .leading) {
-                            Text(track.title).foregroundStyle(.primary)
-                            Text(track.artist).font(.caption).foregroundStyle(.secondary)
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 8) {
+                ForEach(Array(player.queue.enumerated()), id: \.offset) { index, track in
+                    Button { player.select(index) } label: {
+                        HStack(spacing: 12) {
+                            Cover(track: track, size: 47)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(track.title).font(MochyUI.font(15, .semibold)).lineLimit(1)
+                                Text(track.artist).font(MochyUI.font(12)).foregroundStyle(.white.opacity(0.64)).lineLimit(1)
+                            }
+                            Spacer()
+                            if index == player.index { Image(systemName: "waveform").accessibilityLabel("Current track") }
+                        }.frame(minHeight: 52).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                        .contextMenu {
+                            Button("Remove from queue", role: .destructive) { player.remove(at: IndexSet(integer: index)) }
                         }
-                        Spacer()
-                        if index == player.index { Image(systemName: "waveform").accessibilityLabel("Current track") }
-                    }
                 }
-            }.onDelete(perform: player.remove)
-        }.listStyle(.plain)
+            }.padding(.horizontal, 33).padding(.bottom, 16)
+        }.scrollIndicators(.hidden)
+    }
+
+    private func show(_ page: Panel) { withAnimation(.easeInOut(duration: 0.25)) { panel = page } }
+
+    private func cycleRepeat() {
+        switch player.repeatMode {
+        case .off: player.repeatMode = .all
+        case .all: player.repeatMode = .one
+        case .one: player.repeatMode = .off
+        }
     }
 
     private func time(_ seconds: Double) -> String {
         guard seconds.isFinite, (0..<1e9).contains(seconds) else { return "0:00" }
         return String(format: "%d:%02d", Int(seconds) / 60, Int(seconds) % 60)
+    }
+}
+
+private struct MochySeekBar: View {
+    let value: Double
+    let duration: Double
+    let editing: (Double) -> Void
+    let commit: (Double) -> Void
+
+    var body: some View {
+        GeometryReader { frame in
+            let proportion = duration > 0 ? min(1, max(0, value / duration)) : 0
+            ZStack(alignment: .leading) {
+                Capsule().fill(.white.opacity(0.24))
+                Capsule().fill(.white).frame(width: max(0, frame.size.width * proportion))
+            }.frame(height: 6)
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 0)
+                    .onChanged { value in if duration > 0 { editing(time(value.location.x, in: frame.size.width)) } }
+                    .onEnded { value in if duration > 0 { commit(time(value.location.x, in: frame.size.width)) } })
+        }
+        .frame(height: 25)
+        .accessibilityLabel("Playback position")
+        .accessibilityValue(duration > 0 ? (value / duration).formatted(.percent.precision(.fractionLength(0))) : "Unknown")
+        .accessibilityAdjustableAction { direction in
+            guard duration > 0 else { return }
+            if direction == .increment { commit(min(value + 5, duration)) }
+            else if direction == .decrement { commit(max(value - 5, 0)) }
+        }
+    }
+
+    private func time(_ x: CGFloat, in width: CGFloat) -> Double {
+        Double(max(0, min(1, x / max(1, width)))) * duration
     }
 }
 
@@ -720,17 +1063,18 @@ struct LyricsView: View {
         let current = lyrics.lines.last(where: { $0.seconds <= player.position })?.id
         return ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 17) {
+                LazyVStack(alignment: .leading, spacing: 24) {
                     ForEach(lyrics.lines) { line in
                         if !line.text.isEmpty {
                             Button { player.seek(line.seconds) } label: {
-                                Text(line.text).font(.title3.weight(line.id == current ? .bold : .medium))
-                                    .foregroundStyle(line.id == current ? Color.primary : Color.secondary)
+                                Text(line.text).font(MochyUI.font(26, .bold, relative: .title2)).tracking(-0.55)
+                                    .foregroundStyle(.white.opacity(line.id == current ? 1 : 0.42))
+                                    .blur(radius: line.id == current ? 0 : 0.7)
                                     .multilineTextAlignment(.leading)
                             }.buttonStyle(.plain).id(line.id)
                         } else { Color.clear.frame(height: 10).id(line.id) }
                     }
-                }.padding(24)
+                }.padding(.horizontal, 36).padding(.vertical, 18)
             }
             .onChange(of: current, initial: true) { _, line in
                 if let line { withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(line, anchor: .center) } }

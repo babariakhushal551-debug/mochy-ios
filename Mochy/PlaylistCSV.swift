@@ -118,7 +118,11 @@ enum PlaylistCSV {
                 for id in playlist.tracks where !library.playlists[index].tracks.contains(id) {
                     library.playlists[index].tracks.append(id)
                 }
-            } else { library.playlists.append(playlist) }
+            } else {
+                var imported = playlist
+                imported.imported = true
+                library.playlists.append(imported)
+            }
         }
         return library
     }

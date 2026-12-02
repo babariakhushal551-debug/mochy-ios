@@ -5,20 +5,22 @@ final class MochyUITests: XCTestCase {
     func testLaunchAndCreatePlaylist() {
         let app = XCUIApplication()
         app.launch()
-        XCTAssertTrue(app.buttons["For you"].waitForExistence(timeout: 20))
-        XCTAssertTrue(app.buttons["Explore"].exists)
-        _ = app.staticTexts["Loading music…"].waitForNonExistence(timeout: 15)
+        XCTAssertTrue(app.buttons["tab-home"].waitForExistence(timeout: 20))
+        _ = app.buttons.matching(NSPredicate(format: "label IN %@", ["View", "Play"])).firstMatch.waitForExistence(timeout: 15)
         capture("Mochy Home", app)
 
         app.buttons["tab-search"].tap()
-        XCTAssertTrue(app.navigationBars["Search"].exists)
-        XCTAssertTrue(app.searchFields.firstMatch.exists)
+        XCTAssertTrue(app.staticTexts["Search"].exists)
+        XCTAssertTrue(app.textFields["catalog-search"].exists)
         XCTAssertFalse(app.buttons["Source"].exists)
         _ = app.buttons["Chill"].waitForExistence(timeout: 10)
         capture("Mochy Search", app)
 
         app.buttons["tab-library"].tap()
-        XCTAssertTrue(app.navigationBars["Library"].exists)
+        XCTAssertTrue(app.staticTexts["Library"].exists)
+        XCTAssertTrue(app.textFields["library-search"].exists)
+        capture("Mochy Library", app)
+        if !app.buttons["New playlist"].exists { app.buttons["library-import"].tap() }
         app.buttons["New playlist"].tap()
 
         let prompt = app.alerts["New playlist"]
@@ -35,7 +37,35 @@ final class MochyUITests: XCTestCase {
         app.buttons["tab-library"].tap()
         XCTAssertTrue(app.staticTexts[playlistName].waitForExistence(timeout: 10))
         app.staticTexts[playlistName].tap()
-        XCTAssertTrue(app.navigationBars[playlistName].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts[playlistName].waitForExistence(timeout: 10))
+        app.buttons["tab-profile"].tap()
+        XCTAssertTrue(app.staticTexts["Version & about app"].waitForExistence(timeout: 10))
+        capture("Mochy Profile", app)
+    }
+
+    @MainActor
+    func testFlagshipPlayerFromTrackLink() {
+        let app = XCUIApplication()
+        app.launch()
+        let library = app.buttons["tab-library"]
+        XCTAssertTrue(library.waitForExistence(timeout: 20))
+        library.tap()
+        app.buttons["library-import"].tap()
+        app.buttons["Open a track link"].tap()
+        let dialog = app.alerts["Open a track link"]
+        XCTAssertTrue(dialog.waitForExistence(timeout: 8))
+        let field = dialog.textFields.firstMatch
+        field.tap()
+        field.typeText("https://youtu.be/dQw4w9WgXcQ")
+        dialog.buttons["Open"].tap()
+        let mini = app.buttons.containing(NSPredicate(format: "label BEGINSWITH %@", "Now playing")).firstMatch
+        XCTAssertTrue(mini.waitForExistence(timeout: 15))
+        mini.tap()
+        XCTAssertTrue(app.buttons["close-player"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Previous track"].exists)
+        XCTAssertTrue(app.buttons["Next track"].exists)
+        capture("Mochy Flagship", app)
+        app.buttons["close-player"].tap()
     }
 
     @MainActor
