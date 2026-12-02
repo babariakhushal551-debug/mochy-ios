@@ -17,6 +17,31 @@ enum Source: String, Codable, CaseIterable, Identifiable {
     var id: Self { self }
 }
 
+struct PlayableMedia: Sendable {
+    let url: URL
+    var duration: Double? = nil
+}
+
+enum PlaybackDuration {
+    static func valid(_ value: Double?) -> Double? {
+        guard let value, value.isFinite, value > 0, value < 1e9 else { return nil }
+        return value
+    }
+
+    static func close(_ lhs: Double, _ rhs: Double) -> Bool {
+        abs(lhs - rhs) <= max(3, min(12, lhs * 0.05))
+    }
+
+    static func displayed(catalog: Double?, provider: Double?, item: Double?, local: Bool) -> Double {
+        let catalog = valid(catalog)
+        let provider = valid(provider)
+        let item = valid(item)
+        if local { return item ?? catalog ?? 0 }
+        // Keep the catalog clock stable even when container timing varies within the same recording.
+        return catalog ?? provider ?? item ?? 0
+    }
+}
+
 struct Track: Codable, Hashable, Identifiable {
     let id: String
     let source: Source

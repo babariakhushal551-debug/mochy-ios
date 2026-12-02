@@ -45,6 +45,7 @@ final class Player: ObservableObject {
     private var artwork: UIImage?
     private var generation = UUID()
     private var status: NSKeyValueObservation?
+    private var itemDuration: NSKeyValueObservation?
     private var timeControl: NSKeyValueObservation?
     private var timeObserver: Any?
     private var notices: [NSObjectProtocol] = []
@@ -67,7 +68,7 @@ final class Player: ObservableObject {
         if let index = library.data.currentIndex, queue.indices.contains(index) {
             self.index = index
             position = max(0, library.data.position)
-            duration = track?.duration ?? 0
+            duration = PlaybackDuration.valid(track?.duration) ?? 0
         }
         engine.allowsExternalPlayback = true
         engine.actionAtItemEnd = .pause
@@ -300,6 +301,7 @@ final class Player: ObservableObject {
         generation = UUID()
         let token = generation
         status = nil
+        itemDuration = nil
         engine.pause()
         engine.replaceCurrentItem(with: nil)
         wantsPlay = autoPlay
@@ -312,7 +314,7 @@ final class Player: ObservableObject {
         error = nil
         artwork = nil
         position = startAt
-        duration = track?.duration ?? 0
+        duration = PlaybackDuration.valid(track?.duration) ?? 0
         checkpoint()
         updateNowPlaying()
         guard let track else { wantsPlay = false; return }
@@ -335,16 +337,26 @@ final class Player: ObservableObject {
     private func resolve(_ track: Track, token: UUID) {
         request = Task {
             do {
-                let url = try await library.playableURL(track, excluding: failedSources)
+                let media = try await library.playableMedia(track, excluding: failedSources)
                 guard token == generation, !Task.isCancelled else { return }
+                let url = media.url
                 currentSource = url
-                let item = AVPlayerItem(url: url)
+                let local = url.isFileURL
+                let asset = AVURLAsset(url: url, options: local ? [AVURLAssetPreferPreciseDurationAndTimingKey: true] : nil)
+                let item = AVPlayerItem(asset: asset)
+                duration = PlaybackDuration.displayed(catalog: track.duration, provider: media.duration, item: nil, local: local)
+                itemDuration = item.observe(\.duration, options: [.new]) { [weak self] item, _ in
+                    Task { @MainActor in
+                        guard let self, token == self.generation, self.engine.currentItem === item else { return }
+                        self.refreshDuration(item, track: track, media: media)
+                    }
+                }
                 status = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
                     Task { @MainActor in
                         guard let self, token == self.generation, self.engine.currentItem === item else { return }
                         if item.status == .readyToPlay {
                             if !self.wantsPlay { self.loading = false }
-                            if item.duration.seconds.isFinite { self.duration = item.duration.seconds }
+                            self.refreshDuration(item, track: track, media: media)
                             self.updateNowPlaying()
                         } else if item.status == .failed {
                             self.retryStream(item.error ?? MusicError.noStream)
@@ -368,6 +380,14 @@ final class Player: ObservableObject {
         }
     }
 
+    private func refreshDuration(_ item: AVPlayerItem, track: Track, media: PlayableMedia) {
+        let value = PlaybackDuration.displayed(catalog: track.duration, provider: media.duration,
+                                              item: item.duration.seconds, local: media.url.isFileURL)
+        guard duration != value else { return }
+        duration = value
+        updateNowPlaying()
+    }
+
     private func retryStream(_ error: Error) {
         guard let track, let source = currentSource, failedSources.count < 3,
               track.source != .local && track.source != .link else { finishFailure(error); return }
@@ -376,6 +396,7 @@ final class Player: ObservableObject {
         startupWatch?.cancel()
         request?.cancel()
         status = nil
+        itemDuration = nil
         engine.replaceCurrentItem(with: nil)
         loading = true
         resolve(track, token: generation)

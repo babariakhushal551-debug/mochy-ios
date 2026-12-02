@@ -64,6 +64,56 @@ struct MochyPlayGlyph: View {
     }
 }
 
+// Android TransportIcons.kt cycles the same three triangles through each skip.
+struct MochySkipButton: View {
+    var backwards = false
+    var compact = false
+    var action: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var cycle = 0.0
+
+    var body: some View {
+        Button {
+            if !reduceMotion {
+                withAnimation(.interpolatingSpring(stiffness: 320, damping: 21.47)) { cycle += 1 }
+            }
+            action()
+        } label: {
+            SkipTriangles(phase: cycle, compact: compact)
+                .scaleEffect(x: backwards ? -1 : 1, y: 1)
+                .frame(maxWidth: .infinity, minHeight: compact ? 44 : 72)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(MochyPressStyle(scale: 0.88))
+        .accessibilityLabel(backwards ? "Previous track" : "Next track")
+    }
+}
+
+private struct SkipTriangles: View, Animatable {
+    var phase: Double
+    let compact: Bool
+    var animatableData: Double {
+        get { phase }
+        set { phase = newValue }
+    }
+
+    var body: some View {
+        let value = max(0, phase)
+        let progress = value - floor(value)
+        let step: CGFloat = compact ? 7 : 20
+        return ZStack(alignment: .leading) {
+            triangle.opacity(min(1, progress * 2.5)).scaleEffect(progress)
+            triangle.offset(x: step * progress)
+            triangle.opacity(1 - progress).scaleEffect(1 - progress).offset(x: step * (1 + 0.8 * progress))
+        }
+        .frame(width: compact ? 19 : 53, height: compact ? 14 : 43, alignment: .leading)
+    }
+
+    private var triangle: some View {
+        MochyGlyph(name: "TransportSkip", width: compact ? 12 : 33, height: compact ? 14 : 38)
+    }
+}
+
 // The portrait values are shared by Mochy's Android Search, Library and Settings screens.
 enum MochyUI {
     static let page = Color.black

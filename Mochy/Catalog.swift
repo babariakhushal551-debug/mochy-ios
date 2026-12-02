@@ -518,9 +518,13 @@ enum Catalog {
     }
 
     static func stream(for track: Track, excluding: Set<URL> = []) async throws -> URL {
+        try await media(for: track, excluding: excluding).url
+    }
+
+    static func media(for track: Track, excluding: Set<URL> = []) async throws -> PlayableMedia {
         if let media = secureURL(track.media), !excluding.contains(media) {
-            if track.source == .link { return media }
-            if await checkRange(media) { return media }
+            if track.source == .link { return PlayableMedia(url: media, duration: track.duration) }
+            if await checkRange(media) { return PlayableMedia(url: media, duration: track.duration) }
         }
         if track.source == .youtube, let id = youtubeID(String(track.id.dropFirst(3))),
            let stream = await youtubeStream(id, excluding: excluding) {
@@ -534,11 +538,11 @@ enum Catalog {
         throw MusicError.noStream
     }
 
-    private static func matchingStream(_ track: Track, excluding: Set<URL>) async -> URL? {
+    private static func matchingStream(_ track: Track, excluding: Set<URL>) async -> PlayableMedia? {
         let firstArtist = track.artist.split(separator: ",").first.map(String.init) ?? track.artist
         let query = "\(RecordingMatcher.core(track.title)) \(firstArtist)"
         let sources: [Source] = [.youtube, .saavn, .monochrome]
-        return await withTaskGroup(of: URL?.self) { group in
+        return await withTaskGroup(of: PlayableMedia?.self) { group in
             for source in sources {
                 group.addTask {
                     guard let candidates = try? await search(query, source: source) else { return nil }
@@ -546,9 +550,13 @@ enum Catalog {
                         .filter { $0.0.id != track.id && $0.1 >= 0.7 }.sorted { $0.1 > $1.1 }
                     for (candidate, _) in ranked.prefix(3) {
                         if Task.isCancelled { return nil }
+                        if let expected = PlaybackDuration.valid(track.duration), let actual = PlaybackDuration.valid(candidate.duration),
+                           !PlaybackDuration.close(expected, actual) { continue }
                         if source == .youtube, let id = youtubeID(String(candidate.id.dropFirst(3))),
                            let result = await youtubeStream(id, excluding: excluding) { return result }
-                        if let media = secureURL(candidate.media), !excluding.contains(media), await checkRange(media) { return media }
+                        if let media = secureURL(candidate.media), !excluding.contains(media), await checkRange(media) {
+                            return PlayableMedia(url: media, duration: candidate.duration)
+                        }
                     }
                     return nil
                 }
@@ -560,8 +568,8 @@ enum Catalog {
         }
     }
 
-    private static func youtubeStream(_ id: String, excluding: Set<URL>) async -> URL? {
-        await withTaskGroup(of: URL?.self) { group in
+    private static func youtubeStream(_ id: String, excluding: Set<URL>) async -> PlayableMedia? {
+        await withTaskGroup(of: PlayableMedia?.self) { group in
             group.addTask { await playerStream(id, device: .vision, excluding: excluding) }
             group.addTask { await playerStream(id, device: .phone, excluding: excluding) }
             group.addTask {
@@ -578,7 +586,7 @@ enum Catalog {
 
     private enum StreamDevice { case vision, phone, pad }
 
-    private static func playerStream(_ id: String, device: StreamDevice, excluding: Set<URL>) async -> URL? {
+    private static func playerStream(_ id: String, device: StreamDevice, excluding: Set<URL>) async -> PlayableMedia? {
         let vision = device == .vision
         let version: String
         let agent: String
@@ -618,6 +626,8 @@ enum Catalog {
             agent: agent, platform: streamContext, visitor: visitor, body: ["videoId": id]
         )
         guard let stream = response?["streamingData"] as? [String: Any] else { return nil }
+        let details = response?["videoDetails"] as? [String: Any]
+        let lengthSeconds = PlaybackDuration.valid(string(details?["lengthSeconds"]).flatMap(Double.init))
         let formats = (stream["adaptiveFormats"] as? [[String: Any]] ?? []).filter {
             ($0["mimeType"] as? String)?.hasPrefix("audio/mp4") == true
         }.sorted { ($0["bitrate"] as? Int ?? 0) > ($1["bitrate"] as? Int ?? 0) }
@@ -625,14 +635,19 @@ enum Catalog {
             if Task.isCancelled { return nil }
             let length = string(format["contentLength"]).flatMap(Int.init) ?? 0
             if let url = streamURL(format), !excluding.contains(url),
-               await checkRange(url, start: max(0, length - 32)) { return url }
+               await checkRange(url, start: max(0, length - 32)) {
+                let formatSeconds = string(format["approxDurationMs"]).flatMap(Double.init).map { $0 / 1000 }
+                return PlayableMedia(url: url, duration: lengthSeconds ?? PlaybackDuration.valid(formatSeconds))
+            }
         }
         if let hls = stream["hlsManifestUrl"] as? String, let url = secureURL(URL(string: hls)),
            !excluding.contains(url), await checkRange(url) {
-            return url
+            return PlayableMedia(url: url, duration: lengthSeconds)
         }
         for format in (stream["formats"] as? [[String: Any]] ?? []).prefix(2) {
-            if let url = streamURL(format), !excluding.contains(url), await checkRange(url) { return url }
+            if let url = streamURL(format), !excluding.contains(url), await checkRange(url) {
+                return PlayableMedia(url: url, duration: lengthSeconds)
+            }
         }
         return nil
     }

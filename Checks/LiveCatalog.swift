@@ -70,20 +70,29 @@ struct LiveCatalogChecks {
     private static func verifyAudio(_ track: Track) async throws {
         var tried: Set<URL> = []
         for _ in 0..<4 {
-            let stream = try await Catalog.stream(for: track, excluding: tried)
+            let media = try await Catalog.media(for: track, excluding: tried)
+            let stream = media.url
             tried.insert(stream)
             report("Resolved \(track.title) to \(stream.host ?? "unknown host")")
-            if (try? await advances(stream)) == true { return }
+            if let observed = try? await advances(stream) {
+                let duration = PlaybackDuration.displayed(catalog: track.duration, provider: media.duration,
+                                                          item: observed, local: false)
+                report("LIVE duration for \(track.title): catalog=\(track.duration ?? 0) provider=\(media.duration ?? 0) AVPlayer=\(observed) display=\(duration)")
+                if let expected = track.duration ?? media.duration, !PlaybackDuration.close(expected, duration) {
+                    throw MusicError.invalidData
+                }
+                return
+            }
             report("AVPlayer did not advance for \(track.title) on that stream; trying another")
         }
         throw MusicError.noStream
     }
 
     @MainActor
-    private static func advances(_ stream: URL) async throws -> Bool {
+    private static func advances(_ stream: URL) async throws -> Double? {
         let asset = AVURLAsset(url: stream)
         guard try await asset.load(.isPlayable), !(try await asset.loadTracks(withMediaType: .audio)).isEmpty else {
-            return false
+            return nil
         }
         let player = AVPlayer(playerItem: AVPlayerItem(asset: asset))
         player.isMuted = true
@@ -92,9 +101,9 @@ struct LiveCatalogChecks {
             try await Task.sleep(for: .milliseconds(400))
             if player.currentTime().seconds > 1 {
                 player.pause()
-                return true
+                return player.currentItem?.duration.seconds ?? .nan
             }
         }
-        return false
+        return nil
     }
 }

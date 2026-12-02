@@ -20,6 +20,7 @@ struct MochyApp: App {
     var body: some Scene {
         WindowGroup {
             MochyHome()
+                .modifier(LaunchMotion())
                 .environmentObject(library)
                 .environmentObject(player)
                 .tint(Color(red: 0.73, green: 0.58, blue: 0.96))
@@ -75,6 +76,7 @@ struct MochyHome: View {
                     .ignoresSafeArea(edges: .bottom)
             }
             .foregroundStyle(.white)
+            .mochyLaunchRise(3)
             .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.86), value: player.track != nil)
         }
         .fullScreenCover(isPresented: $showPlayer) { NowPlayingScreen() }
@@ -180,9 +182,8 @@ struct MochyHome: View {
                             MochyPlayGlyph(playing: player.playing, compact: true).frame(width: 40, height: 44)
                         }.accessibilityLabel(player.playing ? "Pause" : "Play")
                     }
-                    Button { player.next() } label: {
-                        MochyTransportIcon(kind: .next, compact: true).frame(width: 38, height: 44)
-                    }.accessibilityLabel("Next track")
+                    MochySkipButton(backwards: false, compact: true) { player.next() }
+                        .frame(width: 38, height: 44)
                 }
                 .padding(.horizontal, 8).frame(minHeight: 64)
                 .background(MochyUI.tile.opacity(0.96), in: RoundedRectangle(cornerRadius: 19))

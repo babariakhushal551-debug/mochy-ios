@@ -50,6 +50,15 @@ verify(ArtworkRenditions.candidates(smallCover, pixels: 1200).map(\.absoluteStri
 let ytCover = URL(string: "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg")!
 verify(ArtworkRenditions.candidates(ytCover, pixels: 1200).first?.lastPathComponent == "maxresdefault.jpg",
        "request the high-resolution YouTube cover")
+verify(PlaybackDuration.displayed(catalog: 120, provider: 120, item: 240, local: false) == 120,
+       "keep the two-minute catalog total when a ready stream reports four minutes")
+verify(PlaybackDuration.displayed(catalog: nil, provider: 213, item: 426, local: false) == 213,
+       "use provider time for a pasted video link when its AV timeline is doubled")
+verify(PlaybackDuration.displayed(catalog: 120, provider: 120, item: 184, local: true) == 184,
+       "use measured media timing for local files")
+verify(PlaybackDuration.displayed(catalog: nil, provider: nil, item: 184, local: false) == 184 &&
+       PlaybackDuration.displayed(catalog: nil, provider: .infinity, item: 0, local: false) == 0,
+       "support direct links when item time arrives and leave indefinite streams unknown")
 verify(youtubeID("https://youtu.be/dQw4w9WgXcQ?si=x") == "dQw4w9WgXcQ", "read YouTube short links")
 verify(youtubeID("https://youtube.com.invalid/watch?v=dQw4w9WgXcQ") == nil, "reject unrelated hosts")
 verify(secureURL(URL(string: "https://name:secret@example.com/audio.mp3")) == nil, "reject user info in URLs")

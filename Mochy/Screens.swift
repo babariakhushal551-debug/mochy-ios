@@ -720,6 +720,7 @@ struct NowPlayingScreen: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("playerStyle") private var style = "Artwork"
     @State private var panel = Panel.player
+    @GestureState private var artworkDrag: CGFloat = 0
     @State private var cardTransition = true
     @State private var seeking: Double?
     @State private var sleep = false
@@ -809,8 +810,12 @@ struct NowPlayingScreen: View {
                         CatalogArtwork(url: track.artwork, artist: false, pixels: 1200)
                     }
                 }
+                .id(track.id)
                     .frame(width: frame.size.width, height: frame.size.height)
                     .clipped()
+                .transition(.opacity)
+                .offset(x: reduceMotion ? 0 : artworkDrag * 0.32)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.33), value: track.id)
                 LinearGradient(stops: [.init(color: .black.opacity(0.34), location: 0),
                                        .init(color: .clear, location: 0.22),
                                        .init(color: .clear, location: 0.63),
@@ -819,11 +824,19 @@ struct NowPlayingScreen: View {
                     .allowsHitTesting(false)
                 if style == "Compact" { Cover(track: track, size: min(max(1, frame.size.width - 48), 235)) }
             }
+            .clipped()
             .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 42).onEnded { drag in
-                if drag.translation.width < -56 { player.next() }
-                else if drag.translation.width > 56 { player.previous() }
-            })
+            .simultaneousGesture(DragGesture(minimumDistance: 18)
+                .updating($artworkDrag) { drag, state, _ in
+                    if abs(drag.translation.width) > abs(drag.translation.height) {
+                        state = min(130, max(-130, drag.translation.width))
+                    }
+                }
+                .onEnded { drag in
+                    guard abs(drag.translation.width) > abs(drag.translation.height) else { return }
+                    if drag.translation.width < -56 { player.next() }
+                    else if drag.translation.width > 56 { player.previous() }
+                })
         }
         .frame(height: height)
         .accessibilityIdentifier("flagship-artwork")
@@ -838,7 +851,10 @@ struct NowPlayingScreen: View {
                         Text(track.artist).font(MochyUI.font(16)).foregroundStyle(.white.opacity(0.73)).lineLimit(1)
                     }
                 }
+                .id(track.id)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .transition(.opacity.combined(with: .offset(y: 7)))
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.28), value: track.id)
                 Button { library.change { $0.like(track) } } label: {
                     let liked = library.data.liked.contains(track.id)
                     Image(systemName: liked ? "heart.fill" : "heart")
@@ -876,18 +892,14 @@ struct NowPlayingScreen: View {
 
     private var transport: some View {
         HStack(spacing: 0) {
-            Button(action: player.previous) {
-                MochyTransportIcon(kind: .previous).frame(maxWidth: .infinity, minHeight: 72)
-            }.accessibilityLabel("Previous track")
+            MochySkipButton(backwards: true, action: player.previous)
             Button(action: player.toggle) {
                 Group {
                     if player.loading { MochyLoadingDots(label: "Loading track") }
                     else { MochyPlayGlyph(playing: player.playing) }
                 }.frame(maxWidth: .infinity, minHeight: 72)
             }.accessibilityLabel(player.playing ? "Pause" : "Play")
-            Button { player.next() } label: {
-                MochyTransportIcon(kind: .next).frame(maxWidth: .infinity, minHeight: 72)
-            }.accessibilityLabel("Next track")
+            MochySkipButton { player.next() }
         }.buttonStyle(MochyPressStyle(scale: 0.88))
     }
 
@@ -997,21 +1009,37 @@ struct NowPlayingScreen: View {
 private struct MochySeekBar: View {
     let value: Double
     let duration: Double
-    let editing: (Double) -> Void
+    let editing: (Double?) -> Void
     let commit: (Double) -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @GestureState private var touching = false
+    @State private var stretch: CGFloat = 0
 
     var body: some View {
         GeometryReader { frame in
             let proportion = duration > 0 ? min(1, max(0, value / duration)) : 0
+            let trackHeight: CGFloat = touching && !reduceMotion ? 11 : 6
             ZStack(alignment: .leading) {
                 Capsule().fill(.white.opacity(0.24))
                 Capsule().fill(.white).frame(width: max(0, frame.size.width * proportion))
-            }.frame(height: 6)
+            }.frame(height: trackHeight)
+                .scaleEffect(x: 1 + abs(stretch) / max(1, frame.size.width), y: 1, anchor: stretch < 0 ? .trailing : .leading)
+                .animation(reduceMotion ? nil : .interpolatingSpring(stiffness: 420, damping: 18.45), value: touching)
                 .frame(maxHeight: .infinity)
                 .contentShape(Rectangle())
                 .gesture(DragGesture(minimumDistance: 0)
-                    .onChanged { value in if duration > 0 { editing(time(value.location.x, in: frame.size.width)) } }
-                    .onEnded { value in if duration > 0 { commit(time(value.location.x, in: frame.size.width)) } })
+                    .updating($touching) { _, state, _ in state = duration > 0 }
+                    .onChanged { change in
+                        guard duration > 0 else { return }
+                        let x = change.location.x
+                        let next = time(x, in: frame.size.width)
+                        if !reduceMotion { stretch = min(12, max(-12, (x - min(frame.size.width, max(0, x))) * 0.22)) }
+                        editing(next)
+                    }
+                    .onEnded { change in
+                        if duration > 0 { commit(time(change.location.x, in: frame.size.width)) }
+                        resetDrag()
+                    })
         }
         .frame(height: 25)
         .accessibilityLabel("Playback position")
@@ -1021,6 +1049,12 @@ private struct MochySeekBar: View {
             if direction == .increment { commit(min(value + 5, duration)) }
             else if direction == .decrement { commit(max(value - 5, 0)) }
         }
+        .onChange(of: touching) { _, active in if !active { resetDrag() } }
+    }
+
+    private func resetDrag() {
+        editing(nil)
+        withAnimation(reduceMotion ? nil : .interpolatingSpring(stiffness: 420, damping: 18.45)) { stretch = 0 }
     }
 
     private func time(_ x: CGFloat, in width: CGFloat) -> Double {

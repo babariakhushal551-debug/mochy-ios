@@ -8,7 +8,8 @@ struct DiscoveryScreen: View {
     @State private var home: [CatalogShelf] = []
     @State private var explore: [CatalogShelf] = []
     @State private var picked: [CatalogShelf] = []
-    @State private var heroIndex = 0
+    @State private var heroIndex: Int? = 0
+    @State private var heroVisible = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var loading = false
     @State private var loaded = false
@@ -38,10 +39,11 @@ struct DiscoveryScreen: View {
                             }.buttonStyle(.plain)
                                 .padding(.horizontal, MochyUI.margin)
                         }
-                    }.padding(.bottom, 14)
+                    }.padding(.bottom, 14).mochyLaunchRise(2)
                 }
             }
             .scrollIndicators(.hidden)
+            .coordinateSpace(name: "mochy-home-scroll")
             .ignoresSafeArea(edges: .top)
         }
         .foregroundStyle(.white)
@@ -56,7 +58,10 @@ struct DiscoveryScreen: View {
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .milliseconds(5500)) } catch { return }
                 guard !Task.isCancelled else { return }
-                withAnimation(.easeInOut(duration: 0.5)) { heroIndex = (heroIndex + 1) % max(heroes.count, 1) }
+                guard heroVisible, !heroes.isEmpty else { continue }
+                withAnimation(.timingCurve(0.32, 0, 0.15, 1, duration: 1.15)) {
+                    heroIndex = ((heroIndex ?? 0) + 1) % heroes.count
+                }
             }
         }
     }
@@ -92,12 +97,17 @@ struct DiscoveryScreen: View {
     private func heroArea(height: CGFloat, topInset: CGFloat) -> some View {
         ZStack(alignment: .top) {
             if !heroes.isEmpty {
-                TabView(selection: $heroIndex) {
-                    ForEach(Array(heroes.enumerated()), id: \.element.entry.id) { index, card in
-                        featured(card).tag(index)
+                ScrollView(.horizontal) {
+                    LazyHStack(spacing: 0) {
+                        ForEach(Array(heroes.enumerated()), id: \.element.entry.id) { index, card in
+                            featured(card).containerRelativeFrame(.horizontal).id(index)
+                        }
                     }
+                    .scrollTargetLayout()
                 }
-                .tabViewStyle(.page(indexDisplayMode: .never))
+                .scrollIndicators(.hidden)
+                .scrollTargetBehavior(.paging)
+                .scrollPosition(id: $heroIndex)
             } else if failed {
                 VStack(spacing: 14) {
                     Text("Couldn’t load music").font(MochyUI.font(19, .semibold))
@@ -108,9 +118,11 @@ struct DiscoveryScreen: View {
                 RoundedRectangle(cornerRadius: 0).fill(
                     LinearGradient(colors: [MochyUI.tileHigh, .black], startPoint: .top, endPoint: .bottom)
                 ).overlay { MochyLoadingDots(label: "Loading music") }
+                    .mochyLaunchRise(0)
             }
             HStack {
                 MochyGlyph(name: "MochyMark", width: 27, height: 28)
+                    .mochyLaunchMark()
                     .padding(.leading, 3)
                 Spacer()
                 ProfileAvatar(action: openProfile)
@@ -120,6 +132,12 @@ struct DiscoveryScreen: View {
             .padding(.top, topInset + 12)
         }
         .frame(height: height)
+        .background {
+            GeometryReader { geometry in
+                let onScreen = geometry.frame(in: .named("mochy-home-scroll")).minY >= -height * 0.08
+                Color.clear.onChange(of: onScreen, initial: true) { _, visible in heroVisible = visible }
+            }
+        }
         .accessibilityIdentifier("mochy-home-hero")
     }
 
