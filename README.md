@@ -8,7 +8,7 @@ The **Build Mochy for iPhone** workflow builds an arm64 iOS app and uploads an I
 
 ## Status
 
-The preview includes local audio and CSV import, playlists, likes, listening activity, queue, playback controls, a sleep timer, background audio configuration, AirPlay, and lyrics from LRCLIB or a file. It has online source adapters for YouTube Music, Monochrome and JioSaavn. Availability and playable formats vary by provider. The [Android port audit](ANDROID-PORT-AUDIT.md) documents work still needed for parity.
+The iPhone app follows Mochy's 8.5.2 Android streaming flow. Home and Explore load live music shelves. Search spans one catalog with track, album, artist, playlist and video results. Playback resolves a stream in the background and can continue with radio. It also includes playlists, likes, listening activity, offline listening, background playback configuration, AirPlay, and synced lyrics. The [Android port audit](ANDROID-PORT-AUDIT.md) documents the rest of the parity work.
 
 ## Credits
 

@@ -1,0 +1,259 @@
+import SwiftUI
+import UIKit
+
+struct DiscoveryScreen: View {
+    @EnvironmentObject private var library: Library
+    @EnvironmentObject private var player: Player
+    @AppStorage("username") private var username = ""
+    @AppStorage("discovery.cache.v1") private var cache = Data()
+    @State private var home: [CatalogShelf] = []
+    @State private var explore: [CatalogShelf] = []
+    @State private var related: [Track] = []
+    @State private var exploring = false
+    @State private var loading = false
+    @State private var loaded = false
+    @State private var failed = false
+    var openSearch: () -> Void
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 25) {
+                HStack(spacing: 8) {
+                    CategoryChip(title: "For you", selected: !exploring) { exploring = false }
+                    CategoryChip(title: "Explore", selected: exploring) { exploring = true }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 20)
+                if let hero { featured(hero) }
+                if !exploring {
+                    if !recent.isEmpty { CatalogRail(title: "Recently played", entries: recent.map(CatalogEntry.track)) }
+                    if !related.isEmpty {
+                        CatalogRail(title: "Because you listened to \(recent.first?.artist.nonEmpty ?? "this")",
+                                    entries: related.map(CatalogEntry.track))
+                    }
+                }
+                ForEach(Array(visibleShelves.enumerated()), id: \.offset) { _, shelf in
+                    CatalogRail(title: shelf.title, entries: shelf.entries)
+                }
+                if visibleShelves.isEmpty {
+                    if loading {
+                        ProgressView("Loading music…").frame(maxWidth: .infinity).padding(34)
+                    } else if failed {
+                        ContentUnavailableView {
+                            Label("Couldn’t load music", systemImage: "wifi.exclamationmark")
+                        } actions: {
+                            Button("Try again") { Task { await reload() } }
+                            Button("Search", action: openSearch)
+                        }
+                    }
+                }
+            }
+            .padding(.top, 12)
+            .padding(.bottom, 22)
+        }
+        .navigationTitle("Home")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                Text(username.nonEmpty.map { "Hi, \($0)" } ?? "Mochy").font(.title3.bold())
+                    .accessibilityAddTraits(.isHeader)
+            }
+        }
+        .refreshable { await reload() }
+        .task {
+            if !loaded { await reload() }
+        }
+        .task(id: recent.first?.artist) {
+            guard let seed = recent.first else { related = []; return }
+            if let updates = try? await Catalog.radio(seed), !Task.isCancelled {
+                related = Array(updates.prefix(12))
+            }
+        }
+    }
+
+    private var visibleShelves: [CatalogShelf] {
+        if exploring { return explore }
+        return home + explore.filter { $0.title.localizedCaseInsensitiveContains("trending") ||
+                                       $0.title.localizedCaseInsensitiveContains("new albums") }
+    }
+
+    private var hero: CatalogEntry? {
+        visibleShelves.lazy.flatMap(\.entries).first(where: { $0.artwork != nil })
+    }
+
+    private var recent: [Track] {
+        var seen = Set<String>()
+        return Array(library.data.history.lazy.filter { seen.insert($0.trackID).inserted }
+            .compactMap { library.data.tracks[$0.trackID] }.prefix(14))
+    }
+
+    private func featured(_ entry: CatalogEntry) -> some View {
+        CatalogEntryAction(entry: entry, tracks: visibleShelves.first?.entries.compactMap(\.track) ?? []) {
+            GeometryReader { geometry in
+                CatalogArtwork(url: entry.artwork, artist: false)
+                    .frame(width: geometry.size.width, height: geometry.size.height)
+                    .clipped()
+                    .overlay(alignment: .bottomLeading) {
+                        LinearGradient(colors: [.clear, .black.opacity(0.94)], startPoint: .top, endPoint: .bottom)
+                        VStack(alignment: .leading, spacing: 7) {
+                            Text(entry.title).font(.title.bold()).lineLimit(2)
+                            if !entry.detail.isEmpty {
+                                Text(entry.detail).font(.subheadline).lineLimit(1).foregroundStyle(.white.opacity(0.86))
+                            }
+                            Label(entry.track == nil ? "View" : "Play", systemImage: entry.track == nil ? "arrow.right" : "play.fill")
+                                .font(.subheadline.weight(.semibold))
+                                .padding(.horizontal, 15).padding(.vertical, 9)
+                                .background(.white, in: Capsule()).foregroundStyle(.black)
+                                .padding(.top, 4)
+                        }.foregroundStyle(.white).padding(20)
+                    }
+            }
+            .frame(height: 290)
+            .clipShape(RoundedRectangle(cornerRadius: 22))
+            .padding(.horizontal, 20)
+        }
+    }
+
+    private func reload() async {
+        guard !loading else { return }
+        loading = true
+        defer { loading = false }
+        if home.isEmpty { home = (try? JSONDecoder().decode([CatalogShelf].self, from: cache)) ?? [] }
+        async let homeRequest = Catalog.discovery(explore: false)
+        async let exploreRequest = Catalog.discovery(explore: true)
+        if let fresh = try? await homeRequest, !fresh.isEmpty, !Task.isCancelled {
+            home = fresh
+            if let encoded = try? JSONEncoder().encode(fresh) { cache = encoded }
+        }
+        if let fresh = try? await exploreRequest, !Task.isCancelled { explore = fresh }
+        if !Task.isCancelled {
+            loaded = !home.isEmpty || !explore.isEmpty
+            failed = !loaded
+        }
+    }
+}
+
+struct CategoryChip: View {
+    let title: String
+    let selected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title).font(.subheadline.weight(.semibold))
+                .padding(.horizontal, 15).padding(.vertical, 9)
+                .foregroundStyle(selected ? Color(uiColor: .systemBackground) : .primary)
+                .background(selected ? Color.primary : Color.primary.opacity(0.09), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+struct CatalogArtwork: View {
+    let url: URL?
+    let artist: Bool
+
+    var body: some View {
+        AsyncImage(url: url) { phase in
+            if let image = phase.image { image.resizable().scaledToFill() }
+            else {
+                Rectangle()
+                    .fill(LinearGradient(colors: [Color(red: 0.25, green: 0.18, blue: 0.36),
+                                                  Color(red: 0.13, green: 0.12, blue: 0.18)],
+                                         startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .overlay { Image(systemName: artist ? "person.crop.circle" : "music.note").font(.title2).foregroundStyle(.white) }
+            }
+        }.accessibilityHidden(true)
+    }
+}
+
+struct CatalogEntryAction<LabelContent: View>: View {
+    @EnvironmentObject private var player: Player
+    let entry: CatalogEntry
+    var tracks: [Track] = []
+    @ViewBuilder let label: () -> LabelContent
+
+    var body: some View {
+        switch entry {
+        case .track(let track):
+            Button { player.start(track, in: tracks) } label: { label() }.buttonStyle(.plain)
+        case .collection(let collection):
+            NavigationLink { CollectionScreen(collection: collection) } label: { label() }.buttonStyle(.plain)
+        }
+    }
+}
+
+struct CatalogRail: View {
+    let title: String
+    let entries: [CatalogEntry]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            if !title.isEmpty {
+                NavigationLink {
+                    List {
+                        ForEach(entries) { CatalogEntryRow(entry: $0, tracks: tracks) }
+                    }.navigationTitle(title)
+                } label: {
+                    HStack {
+                        Text(title).font(.title3.bold())
+                        Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    }
+                }.buttonStyle(.plain).padding(.horizontal, 20)
+            }
+            ScrollView(.horizontal) {
+                LazyHStack(alignment: .top, spacing: 13) {
+                    ForEach(entries.prefix(16)) { entry in
+                        CatalogEntryAction(entry: entry, tracks: tracks) {
+                            VStack(alignment: .leading, spacing: 5) {
+                                CatalogArtwork(url: entry.artwork, artist: entry.isArtist)
+                                    .frame(width: 138, height: 138)
+                                    .clipShape(RoundedRectangle(cornerRadius: entry.isArtist ? 69 : 13))
+                                Text(entry.title).font(.subheadline.weight(.semibold)).lineLimit(2)
+                                if !entry.detail.isEmpty {
+                                    Text(entry.detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                            }.frame(width: 138, alignment: .leading)
+                        }.accessibilityLabel(entry.title + (entry.detail.isEmpty ? "" : ", " + entry.detail))
+                    }
+                }.padding(.horizontal, 20)
+            }.scrollIndicators(.hidden)
+        }
+    }
+
+    private var tracks: [Track] { entries.compactMap(\.track) }
+}
+
+struct CatalogEntryRow: View {
+    let entry: CatalogEntry
+    let tracks: [Track]
+
+    var body: some View {
+        switch entry {
+        case .track(let track):
+            TrackRow(track: track, context: tracks)
+        case .collection(let collection):
+            NavigationLink { CollectionScreen(collection: collection) } label: {
+                HStack(spacing: 12) {
+                    CatalogArtwork(url: entry.artwork, artist: entry.isArtist)
+                        .frame(width: 48, height: 48)
+                        .clipShape(RoundedRectangle(cornerRadius: entry.isArtist ? 24 : 7))
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(entry.title).font(.subheadline.weight(.semibold)).lineLimit(2)
+                        if !entry.detail.isEmpty {
+                            Text(entry.detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private extension CatalogEntry {
+    var isArtist: Bool {
+        if case .collection(let collection) = self { return collection.filter == .artists }
+        return false
+    }
+}

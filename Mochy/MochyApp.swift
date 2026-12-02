@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 struct MochyApp: App {
     @StateObject private var library: Library
     @StateObject private var player: Player
-    @AppStorage("appearance") private var appearance = "System"
+    @AppStorage("appearance") private var appearance = "Dark"
     @Environment(\.scenePhase) private var phase
 
     init() {
@@ -22,7 +22,7 @@ struct MochyApp: App {
             MochyHome()
                 .environmentObject(library)
                 .environmentObject(player)
-                .tint(Color(red: 0.63, green: 0.34, blue: 0.94))
+                .tint(Color(red: 0.73, green: 0.58, blue: 0.96))
                 .preferredColorScheme(appearance == "Dark" ? .dark : appearance == "Light" ? .light : nil)
                 .onChange(of: phase) { _, phase in if phase != .active { player.checkpoint() } }
         }
@@ -32,7 +32,6 @@ struct MochyApp: App {
 struct MochyHome: View {
     @EnvironmentObject private var library: Library
     @EnvironmentObject private var player: Player
-    @AppStorage("username") private var username = ""
     @State private var tab = 0
     @State private var showPlayer = false
     @State private var showFiles = false
@@ -45,16 +44,44 @@ struct MochyHome: View {
 
     var body: some View {
         TabView(selection: $tab) {
-            NavigationStack { home }
+            NavigationStack { DiscoveryScreen { tab = 1 }.safeAreaInset(edge: .bottom, spacing: 0) { miniPlayer } }
                 .tabItem { Label("Home", systemImage: "house") }.tag(0)
-            NavigationStack { SearchScreen().toolbar { importMenu } }
+            NavigationStack { SearchScreen().safeAreaInset(edge: .bottom, spacing: 0) { miniPlayer } }
                 .tabItem { Label("Search", systemImage: "magnifyingglass") }.tag(1)
-            NavigationStack { LibraryScreen().toolbar { importMenu } }
+            NavigationStack { LibraryScreen().toolbar { importMenu }.safeAreaInset(edge: .bottom, spacing: 0) { miniPlayer } }
                 .tabItem { Label("Library", systemImage: "music.note.house") }.tag(2)
-            NavigationStack { SettingsScreen(exportLibrary: exportLibrary) }
+            NavigationStack { SettingsScreen(exportLibrary: exportLibrary).safeAreaInset(edge: .bottom, spacing: 0) { miniPlayer } }
                 .tabItem { Label("Profile", systemImage: "person.crop.circle") }.tag(3)
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+        .fullScreenCover(isPresented: $showPlayer) { NowPlayingScreen() }
+        .fileImporter(isPresented: $showFiles, allowedContentTypes: [.audio, .commaSeparatedText], allowsMultipleSelection: true) { result in
+            switch result {
+            case .success(let urls): importFiles(urls)
+            case .failure(let error): message = error.localizedDescription
+            }
+        }
+        .fileExporter(isPresented: $showExport, document: export, contentType: .commaSeparatedText, defaultFilename: "Mochy Library") {
+            if case .failure(let error) = $0 { message = error.localizedDescription }
+        }
+        .alert("Open a track link", isPresented: $showLink) {
+            TextField("https://", text: $link).keyboardType(.URL).textInputAutocapitalization(.never)
+            Button("Open") { openLink(link) }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text("Paste a YouTube video link or an HTTPS audio URL.") }
+        .alert("Mochy", isPresented: Binding(
+            get: { message != nil || library.error != nil || player.error != nil },
+            set: { if !$0 { message = nil; library.error = nil; player.error = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(message ?? library.error ?? player.error ?? "") }
+        .onOpenURL { url in
+            if url.isFileURL { importFiles([url]) }
+            else if url.scheme == "mochy-ios", let value = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?.first(where: { $0.name == "url" })?.value { openLink(value) }
+        }
+    }
+
+    @ViewBuilder private var miniPlayer: some View {
             if let track = player.track {
                 HStack(spacing: 12) {
                     Button { showPlayer = true } label: {
@@ -82,89 +109,12 @@ struct MochyHome: View {
                     }.accessibilityLabel("Next track")
                 }
                 .padding(7)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 17))
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 15))
+                .accessibilityIdentifier("miniplayer")
                 .padding(.horizontal, 12)
                 .padding(.bottom, 3)
             }
         }
-        .sheet(isPresented: $showPlayer) { NowPlayingScreen() }
-        .fileImporter(isPresented: $showFiles, allowedContentTypes: [.audio, .commaSeparatedText], allowsMultipleSelection: true) { result in
-            switch result {
-            case .success(let urls): importFiles(urls)
-            case .failure(let error): message = error.localizedDescription
-            }
-        }
-        .fileExporter(isPresented: $showExport, document: export, contentType: .commaSeparatedText, defaultFilename: "Mochy Library") {
-            if case .failure(let error) = $0 { message = error.localizedDescription }
-        }
-        .alert("Open a track link", isPresented: $showLink) {
-            TextField("https://", text: $link).keyboardType(.URL).textInputAutocapitalization(.never)
-            Button("Open") { openLink(link) }
-            Button("Cancel", role: .cancel) {}
-        } message: { Text("Paste a YouTube video link or an HTTPS audio URL.") }
-        .alert("Mochy", isPresented: Binding(
-            get: { message != nil || library.error != nil || player.error != nil },
-            set: { if !$0 { message = nil; library.error = nil; player.error = nil } }
-        )) {
-            if let url = player.track?.webPage, player.error != nil {
-                Link("Open original", destination: url)
-            }
-            Button("OK", role: .cancel) {}
-        } message: { Text(message ?? library.error ?? player.error ?? "") }
-        .onOpenURL { url in
-            if url.isFileURL { importFiles([url]) }
-            else if url.scheme == "mochy-ios", let value = URLComponents(url: url, resolvingAgainstBaseURL: false)?
-                .queryItems?.first(where: { $0.name == "url" })?.value { openLink(value) }
-        }
-    }
-
-    private var home: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                VStack(alignment: .leading, spacing: 12) {
-                    Image(systemName: "waveform").font(.system(size: 31, weight: .semibold))
-                    Text(username.nonEmpty.map { "Hi, \($0)" } ?? "Mochy Music")
-                        .font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
-                    Text("Your music, in one place").foregroundStyle(.white.opacity(0.9))
-                    HStack {
-                        Button { tab = 1 } label: { Label("Search", systemImage: "magnifyingglass") }
-                        Button { showFiles = true } label: { Label("Import", systemImage: "square.and.arrow.down") }
-                    }
-                    .buttonStyle(.bordered)
-                    .tint(.white)
-                }
-                .foregroundStyle(.white)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(24)
-                .background(LinearGradient(colors: [Color(red: 0.40, green: 0.21, blue: 0.66),
-                                                     Color(red: 0.25, green: 0.11, blue: 0.45)],
-                                           startPoint: .topLeading, endPoint: .bottomTrailing),
-                            in: RoundedRectangle(cornerRadius: 24))
-                let recent = recentTracks
-                if !recent.isEmpty {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("Recently played").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                        ForEach(recent) { track in TrackRow(track: track, context: recent) }
-                    }
-                }
-                let saved = Array(library.data.saved.compactMap { library.data.tracks[$0] }.prefix(8))
-                if !saved.isEmpty {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("From your library").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                        ForEach(saved) { track in TrackRow(track: track, context: saved) }
-                    }
-                }
-            }.padding(18)
-        }
-        .navigationTitle("Home")
-        .toolbar { importMenu }
-    }
-
-    private var recentTracks: [Track] {
-        var ids = Set<String>()
-        return Array(library.data.history.lazy.filter { ids.insert($0.trackID).inserted }
-            .compactMap { library.data.tracks[$0.trackID] }.prefix(12))
-    }
 
     @ToolbarContentBuilder private var importMenu: some ToolbarContent {
         ToolbarItem(placement: .topBarTrailing) {
@@ -271,7 +221,7 @@ struct TrackRow: View {
                     Cover(track: track, size: 46)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(track.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                        Text(track.subtitle.nonEmpty ?? track.source.rawValue).font(.caption)
+                        Text(track.subtitle.nonEmpty ?? "Track").font(.caption)
                             .foregroundStyle(.secondary).lineLimit(1)
                     }
                     Spacer(minLength: 0)
@@ -280,6 +230,9 @@ struct TrackRow: View {
             Menu {
                 Button("Play next", systemImage: "text.line.first.and.arrowtriangle.forward") { player.append(track, next: true) }
                 Button("Add to queue", systemImage: "text.append") { player.append(track) }
+                if track.source == .youtube || track.source == .saavn {
+                    Button("Start radio", systemImage: "dot.radiowaves.left.and.right") { player.startRadio(track) }
+                }
                 Button(library.data.liked.contains(track.id) ? "Unlike" : "Like", systemImage: "heart") {
                     library.change { $0.like(track) }
                 }

@@ -44,11 +44,12 @@ struct Playlist: Codable, Identifiable {
 }
 
 enum CatalogFilter: String, CaseIterable, Identifiable {
-    case songs = "Songs", albums = "Albums", artists = "Artists", playlists = "Playlists", videos = "Videos"
+    case all = "All", songs = "Songs", albums = "Albums", artists = "Artists", playlists = "Playlists", videos = "Videos"
     var id: Self { self }
 
-    var parameter: String {
+    var parameter: String? {
         switch self {
+        case .all: return nil
         case .songs: return "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D"
         case .videos: return "EgWKAQIQAWoKEAkQChAFEAMQBA%3D%3D"
         case .albums: return "EgWKAQIYAWoKEAkQChAFEAMQBA%3D%3D"
@@ -58,12 +59,66 @@ enum CatalogFilter: String, CaseIterable, Identifiable {
     }
 }
 
-struct CatalogCollection: Identifiable, Hashable {
+struct CatalogCollection: Identifiable, Hashable, Codable {
     let id: String
     let title: String
     let detail: String
     let filter: CatalogFilter
     let artwork: URL?
+    var params: String? = nil
+}
+
+extension CatalogFilter: Codable {}
+
+enum CatalogEntry: Codable, Hashable, Identifiable {
+    case track(Track)
+    case collection(CatalogCollection)
+
+    var id: String {
+        switch self {
+        case .track(let track): return track.id
+        case .collection(let collection): return collection.id + (collection.params ?? "")
+        }
+    }
+    var title: String {
+        switch self {
+        case .track(let track): return track.title
+        case .collection(let collection): return collection.title
+        }
+    }
+    var detail: String {
+        switch self {
+        case .track(let track): return track.artist
+        case .collection(let collection): return collection.detail
+        }
+    }
+    var artwork: URL? {
+        switch self {
+        case .track(let track): return track.artwork
+        case .collection(let collection): return collection.artwork
+        }
+    }
+    var track: Track? {
+        if case .track(let track) = self { return track }
+        return nil
+    }
+}
+
+struct CatalogShelf: Codable, Identifiable {
+    let id: Int
+    let title: String
+    let entries: [CatalogEntry]
+}
+
+struct CatalogMood: Identifiable, Codable {
+    let collection: CatalogCollection
+    let color: UInt32
+    var id: String { collection.id + (collection.params ?? "") }
+}
+
+struct CatalogPage {
+    var sections: [CatalogShelf] = []
+    var entries: [CatalogEntry] = []
 }
 
 struct Played: Codable, Identifiable {

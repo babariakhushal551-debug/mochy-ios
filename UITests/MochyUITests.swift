@@ -5,11 +5,13 @@ final class MochyUITests: XCTestCase {
     func testLaunchAndCreatePlaylist() {
         let app = XCUIApplication()
         app.launch()
-        XCTAssertTrue(app.navigationBars["Home"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["For you"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["Explore"].exists)
 
         app.tabBars.buttons["Search"].tap()
         XCTAssertTrue(app.navigationBars["Search"].exists)
         XCTAssertTrue(app.searchFields.firstMatch.exists)
+        XCTAssertFalse(app.buttons["Source"].exists)
 
         app.tabBars.buttons["Library"].tap()
         XCTAssertTrue(app.navigationBars["Library"].exists)

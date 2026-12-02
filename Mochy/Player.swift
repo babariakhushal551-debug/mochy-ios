@@ -14,6 +14,9 @@ final class Player: ObservableObject {
     @Published private(set) var loading = false
     @Published private(set) var sleepUntil: Date?
     @Published var error: String?
+    @Published var autoplay = true {
+        didSet { UserDefaults.standard.set(autoplay, forKey: "autoplay") }
+    }
     @Published var shuffle = false {
         didSet { UserDefaults.standard.set(shuffle, forKey: "shuffle") }
     }
@@ -28,6 +31,7 @@ final class Player: ObservableObject {
     let engine = AVPlayer()
     private let library: Library
     private var request: Task<Void, Never>?
+    private var radioTask: Task<Void, Never>?
     private var artworkTask: Task<Void, Never>?
     private var sleepTask: Task<Void, Never>?
     private var artwork: UIImage?
@@ -43,6 +47,7 @@ final class Player: ObservableObject {
 
     init(library: Library) {
         self.library = library
+        autoplay = UserDefaults.standard.object(forKey: "autoplay") as? Bool ?? true
         shuffle = UserDefaults.standard.bool(forKey: "shuffle")
         repeatMode = UserDefaults.standard.string(forKey: "repeatMode").flatMap(RepeatMode.init(rawValue:)) ?? .off
         for id in library.data.queue {
@@ -76,6 +81,11 @@ final class Player: ObservableObject {
         else { queue.insert(track, at: 0); index = 0 }
         shuffledBack = []
         loadCurrent()
+    }
+
+    func startRadio(_ track: Track) {
+        start(track)
+        requestRadio(advance: false)
     }
 
     func append(_ track: Track, next: Bool = false) {
@@ -126,12 +136,40 @@ final class Player: ObservableObject {
                 shuffledBack = [index]
                 self.index = queue.indices.filter { $0 != index }.randomElement()
                 loadCurrent()
-            } else if automatic { finishQueue() }
+            } else if !requestRadio(advance: true), automatic { finishQueue() }
             return
         }
         if queue.indices.contains(index + 1) { self.index = index + 1; loadCurrent() }
         else if repeatMode == .all { self.index = 0; loadCurrent() }
-        else if automatic { finishQueue() }
+        else if !requestRadio(advance: true), automatic { finishQueue() }
+    }
+
+    @discardableResult
+    private func requestRadio(advance: Bool) -> Bool {
+        guard (!advance || autoplay), let seed = track, seed.source != .local else { return false }
+        if radioTask != nil {
+            if !advance { return true }
+            radioTask?.cancel()
+        }
+        let token = generation
+        if advance { loading = true }
+        radioTask = Task {
+            let fetched = try? await Catalog.radio(seed)
+            guard token == generation, !Task.isCancelled else { return }
+            radioTask = nil
+            let existing = Set(queue.map(\.id))
+            let nextTracks = (fetched ?? []).filter { !existing.contains($0.id) }
+            if !nextTracks.isEmpty {
+                let nextIndex = queue.count
+                queue.append(contentsOf: nextTracks)
+                if advance { index = nextIndex; loadCurrent() }
+                else { checkpoint() }
+            } else if advance {
+                loading = false
+                finishQueue()
+            }
+        }
+        return true
     }
 
     private func finishQueue() {
@@ -150,6 +188,11 @@ final class Player: ObservableObject {
     func toggle() { wantsPlay ? pause() : resume() }
 
     func pause() {
+        if radioTask != nil {
+            radioTask?.cancel()
+            radioTask = nil
+            if engine.currentItem != nil { loading = false }
+        }
         wantsPlay = false
         engine.pause()
         playing = false
@@ -208,6 +251,8 @@ final class Player: ObservableObject {
 
     private func loadCurrent(startAt: Double = 0, autoPlay: Bool = true) {
         request?.cancel()
+        radioTask?.cancel()
+        radioTask = nil
         artworkTask?.cancel()
         generation = UUID()
         let token = generation
