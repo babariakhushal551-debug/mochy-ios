@@ -31,6 +31,7 @@ final class Player: ObservableObject {
     let engine = AVPlayer()
     private let library: Library
     private var request: Task<Void, Never>?
+    private var startupWatch: Task<Void, Never>?
     private var radioTask: Task<Void, Never>?
     private var stationSeed: Track?
     private var stationCursor: RadioCursor?
@@ -220,12 +221,14 @@ final class Player: ObservableObject {
     func toggle() { wantsPlay ? pause() : resume() }
 
     func pause() {
+        startupWatch?.cancel()
         if advanceAfterRadio {
             advanceAfterRadio = false
             if engine.currentItem != nil { loading = false }
         }
         wantsPlay = false
         engine.pause()
+        if engine.currentItem?.status == .readyToPlay { loading = false }
         playing = false
         updateNowPlaying()
         checkpoint()
@@ -242,6 +245,7 @@ final class Player: ObservableObject {
             try activateAudio()
             wantsPlay = true
             engine.playImmediately(atRate: speed)
+            watchForStartup()
         } catch { self.error = error.localizedDescription }
     }
 
@@ -284,6 +288,7 @@ final class Player: ObservableObject {
 
     private func loadCurrent(startAt: Double = 0, autoPlay: Bool = true, automatic: Bool = false) {
         request?.cancel()
+        startupWatch?.cancel()
         radioTask?.cancel()
         radioTask = nil
         advanceAfterRadio = false
@@ -334,7 +339,7 @@ final class Player: ObservableObject {
                     Task { @MainActor in
                         guard let self, token == self.generation, self.engine.currentItem === item else { return }
                         if item.status == .readyToPlay {
-                            self.loading = false
+                            if !self.wantsPlay { self.loading = false }
                             if item.duration.seconds.isFinite { self.duration = item.duration.seconds }
                             self.updateNowPlaying()
                         } else if item.status == .failed {
@@ -350,6 +355,7 @@ final class Player: ObservableObject {
                 if wantsPlay {
                     try activateAudio()
                     engine.playImmediately(atRate: speed)
+                    watchForStartup()
                 }
             } catch {
                 guard token == generation, !Task.isCancelled else { return }
@@ -363,11 +369,25 @@ final class Player: ObservableObject {
               track.source != .local && track.source != .link else { finishFailure(error); return }
         currentSource = nil
         failedSources.insert(source)
+        startupWatch?.cancel()
         request?.cancel()
         status = nil
         engine.replaceCurrentItem(with: nil)
         loading = true
         resolve(track, token: generation)
+    }
+
+    private func watchForStartup() {
+        startupWatch?.cancel()
+        guard let source = currentSource, source.isFileURL == false else { return }
+        let token = generation
+        let startedAt = position
+        startupWatch = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(14)) } catch { return }
+            guard let self, self.generation == token, self.currentSource == source, self.wantsPlay,
+                  self.position < startedAt + 0.5 else { return }
+            self.retryStream(MusicError.noStream)
+        }
     }
 
     private func finishFailure(_ error: Error) {
@@ -391,6 +411,7 @@ final class Player: ObservableObject {
     }
 
     private func fail(_ error: Error) {
+        startupWatch?.cancel()
         wantsPlay = false
         loading = false
         playing = false

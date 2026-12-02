@@ -4,7 +4,17 @@ import Foundation
 @main
 struct LiveCatalogChecks {
     @MainActor
-    static func main() async throws {
+    static func main() async {
+        do {
+            try await run()
+        } catch {
+            report("LIVE FAIL \(error.localizedDescription)")
+            exit(1)
+        }
+    }
+
+    @MainActor
+    private static func run() async throws {
         async let home = Catalog.discovery(explore: false)
         async let explore = Catalog.discovery(explore: true)
         async let moods = Catalog.moods()
@@ -12,7 +22,7 @@ struct LiveCatalogChecks {
         guard !sections.0.isEmpty, !sections.1.isEmpty, !sections.2.isEmpty else {
             throw MusicError.invalidData
         }
-        print("LIVE PASS Home, Explore, and mood browsing")
+        report("LIVE PASS Home, Explore, and mood browsing")
 
         let result = try await Catalog.find("Rick Astley Never Gonna Give You Up", filter: .videos)
         guard let track = result.compactMap(\.track).first(where: { $0.id == "yt:dQw4w9WgXcQ" }) else {
@@ -25,26 +35,49 @@ struct LiveCatalogChecks {
         if let cursor = station.cursor {
             let continued = try await Catalog.station(track, cursor: cursor)
             guard !continued.tracks.isEmpty else { throw MusicError.invalidData }
-            print("LIVE PASS loaded a subsequent page of the same station")
+            report("LIVE PASS loaded a subsequent page of the same station")
         }
-        print("LIVE PASS unified search and radio")
-        try await verifyAudio(track)
-        print("LIVE PASS streamed audio advanced in AVPlayer")
+        report("LIVE PASS unified search and radio")
 
         let results = try await Catalog.find("Hello Adele", filter: .songs)
         guard let adele = results.compactMap(\.track).first(where: {
             $0.title.caseInsensitiveCompare("Hello") == .orderedSame && $0.artist.localizedCaseInsensitiveContains("Adele")
         }) else { throw MusicError.invalidData }
-        try await verifyAudio(adele)
-        print("LIVE PASS previously rejected catalog recording advanced in AVPlayer")
+        var failed = false
+        for sample in [track, adele] {
+            do {
+                try await verifyAudio(sample)
+                report("LIVE PASS AVPlayer advanced for \(sample.title) by \(sample.artist)")
+            } catch {
+                failed = true
+                report("LIVE FAIL \(sample.title) by \(sample.artist): \(error.localizedDescription)")
+            }
+        }
+        if failed { throw MusicError.noStream }
+    }
+
+    private static func report(_ message: String) {
+        FileHandle.standardError.write(Data((message + "\n").utf8))
     }
 
     @MainActor
     private static func verifyAudio(_ track: Track) async throws {
-        let stream = try await Catalog.stream(for: track)
+        var tried: Set<URL> = []
+        for _ in 0..<4 {
+            let stream = try await Catalog.stream(for: track, excluding: tried)
+            tried.insert(stream)
+            report("Resolved \(track.title) to \(stream.host ?? "unknown host")")
+            if (try? await advances(stream)) == true { return }
+            report("AVPlayer did not advance for \(track.title) on that stream; trying another")
+        }
+        throw MusicError.noStream
+    }
+
+    @MainActor
+    private static func advances(_ stream: URL) async throws -> Bool {
         let asset = AVURLAsset(url: stream)
         guard try await asset.load(.isPlayable), !(try await asset.loadTracks(withMediaType: .audio)).isEmpty else {
-            throw MusicError.noStream
+            return false
         }
         let player = AVPlayer(playerItem: AVPlayerItem(asset: asset))
         player.isMuted = true
@@ -53,9 +86,9 @@ struct LiveCatalogChecks {
             try await Task.sleep(for: .milliseconds(400))
             if player.currentTime().seconds > 1 {
                 player.pause()
-                return
+                return true
             }
         }
-        throw player.currentItem?.error ?? MusicError.noStream
+        return false
     }
 }

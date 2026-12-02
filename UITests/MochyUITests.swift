@@ -7,12 +7,14 @@ final class MochyUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.buttons["For you"].waitForExistence(timeout: 20))
         XCTAssertTrue(app.buttons["Explore"].exists)
+        _ = app.staticTexts["Loading music…"].waitForNonExistence(timeout: 15)
         capture("Mochy Home", app)
 
         app.buttons["tab-search"].tap()
         XCTAssertTrue(app.navigationBars["Search"].exists)
         XCTAssertTrue(app.searchFields.firstMatch.exists)
         XCTAssertFalse(app.buttons["Source"].exists)
+        _ = app.buttons["Chill"].waitForExistence(timeout: 10)
         capture("Mochy Search", app)
 
         app.buttons["tab-library"].tap()
