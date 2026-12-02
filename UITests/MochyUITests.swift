@@ -67,7 +67,8 @@ final class MochyUITests: XCTestCase {
         capture("Mochy Flagship", app)
         app.buttons["Lyrics page"].tap()
         XCTAssertTrue(app.buttons["Lyrics options"].waitForExistence(timeout: 15))
-        _ = app.staticTexts.containing(NSPredicate(format: "label IN %@", ["LRCLIB", "SimpMusic", "Better Lyrics", "LyricsPlus"])).firstMatch
+        _ = app.staticTexts.matching(NSPredicate(format: "label IN %@", ["LRCLIB", "SimpMusic", "Better Lyrics", "LyricsPlus", "YouTube Music"]))
+            .matching(NSPredicate(format: "identifier != %@", "lyrics-track-title")).firstMatch
             .waitForExistence(timeout: 13)
         capture("Mochy Lyrics", app)
         app.buttons["close-player"].tap()

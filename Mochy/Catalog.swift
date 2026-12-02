@@ -667,7 +667,7 @@ enum Catalog {
     static func lyrics(for track: Track) async -> LyricMatch? {
         await withTaskGroup(of: LyricMatch?.self) { group in
             let id = track.source == .youtube ? youtubeID(String(track.id.dropFirst(3))) : nil
-            let sources = ["LRCLIB", "SimpMusic", "LyricsPlus", "Unison", "Better Lyrics"]
+            let sources = ["YouTube Music", "LRCLIB", "SimpMusic", "LyricsPlus", "Unison", "Better Lyrics"]
             if track.artist.nonEmpty != nil {
                 group.addTask { await fromLyricsPlus(track) }
                 group.addTask { await fromLRCLIB(track) }
@@ -675,6 +675,7 @@ enum Catalog {
             }
             if let id {
                 group.addTask { await fromSimpMusic(track, id: id) }
+                group.addTask { await fromYouTubeMusic(track, id: id) }
             }
             if id != nil || track.artist.nonEmpty != nil {
                 group.addTask { await fromUnison(track, id: id) }
@@ -878,6 +879,42 @@ enum Catalog {
             return LyricMatch(text: body, source: "Unison", attribution: attribution)
         }
         return nil
+    }
+
+    private static func fromYouTubeMusic(_ track: Track, id: String) async -> LyricMatch? {
+        guard let next = try? await nextResponse(RadioCursor(videoID: id, playlistID: nil)),
+              !Task.isCancelled else { return nil }
+        // A pasted video link may not have a title and artist until the watch page loads.
+        if track.artist.nonEmpty == nil, let matched = radioTracks(next).first(where: { $0.id == track.id }),
+           matched.artist.nonEmpty != nil {
+            async let better = fromBetterLyrics(matched)
+            async let fallback = fromYouTubeLyricsTab(next)
+            if let timed = await better { return timed }
+            return await fallback
+        }
+        return await fromYouTubeLyricsTab(next)
+    }
+
+    private static func fromYouTubeLyricsTab(_ next: [String: Any]) async -> LyricMatch? {
+        guard let endpoint = youtubeLyricsEndpoint(next) else { return nil }
+        var body: [String: Any] = ["browseId": endpoint.id]
+        body["params"] = endpoint.params
+        guard let page = try? await musicRequest("browse", body: body),
+              let text = renderers(page, keys: ["musicDescriptionShelfRenderer"])
+                .map({ displayText($0["description"]) }).first?.nonEmpty else { return nil }
+        return LyricMatch(text: text, source: "YouTube Music")
+    }
+
+    static func youtubeLyricsEndpoint(_ watchResponse: [String: Any]) -> (id: String, params: String?)? {
+        let tabs = renderers(watchResponse, keys: ["watchNextTabbedResultsRenderer"]).first?["tabs"] as? [[String: Any]] ?? []
+        let lyrics = tabs.dropFirst().compactMap { item -> (String, String?)? in
+            let tab = item["tabRenderer"] as? [String: Any]
+            let endpoint = (tab?["endpoint"] as? [String: Any])?["browseEndpoint"] as? [String: Any]
+            guard let id = endpoint?["browseId"] as? String,
+                  id.hasPrefix("MPLY") || (tab?["title"] as? String)?.caseInsensitiveCompare("Lyrics") == .orderedSame else { return nil }
+            return (id, endpoint?["params"] as? String)
+        }.first
+        return lyrics
     }
 
     private static func streamURL(_ item: [String: Any]) -> URL? {

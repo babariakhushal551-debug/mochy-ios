@@ -927,6 +927,7 @@ struct NowPlayingScreen: View {
                 Cover(track: track, size: 55)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(track.title).font(MochyUI.font(16, .bold)).lineLimit(1)
+                        .accessibilityIdentifier("lyrics-track-title")
                     Text(track.artist).font(MochyUI.font(12)).foregroundStyle(.white.opacity(0.72)).lineLimit(1)
                 }
                 Spacer()

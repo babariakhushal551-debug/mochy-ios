@@ -37,6 +37,12 @@ let ttmlLyrics = Lyrics(TTMLLyrics.convert(ttml) ?? "")
 verify(ttmlLyrics.timingQuality == 2 && ttmlLyrics.lines.first?.voice == "v2" &&
        ttmlLyrics.lines.first?.text == "Try again" && ttmlLyrics.lines.first?.words.last?.end == 3,
        "convert Android-compatible TTML with word timing and singer attribution")
+let lyricsTab: [String: Any] = ["watchNextTabbedResultsRenderer": ["tabs": [
+    ["tabRenderer": ["title": "Up next"]],
+    ["tabRenderer": ["title": "Paroles", "endpoint": ["browseEndpoint": ["browseId": "MPLYtExample", "params": "lyrics"]]]],
+    ["tabRenderer": ["title": "Related", "endpoint": ["browseEndpoint": ["browseId": "MPTRExample"]]]]
+]]]
+verify(Catalog.youtubeLyricsEndpoint(lyricsTab)?.params == "lyrics", "find the Android lyrics browse tab across languages")
 let smallCover = URL(string: "https://lh3.googleusercontent.com/a-sample=w60-h60-l90-rj")!
 verify(ArtworkRenditions.candidates(smallCover, pixels: 1200).map(\.absoluteString) == [
     "https://lh3.googleusercontent.com/a-sample=w1200-h1200-p-l90-rj", smallCover.absoluteString
