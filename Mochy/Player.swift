@@ -244,7 +244,10 @@ final class Player: ObservableObject {
                     }
                 }
                 engine.replaceCurrentItem(with: item)
-                if position > 0 { engine.seek(to: CMTime(seconds: position, preferredTimescale: 600)) }
+                if position > 0 {
+                    await engine.seek(to: CMTime(seconds: position, preferredTimescale: 600))
+                    guard token == generation, !Task.isCancelled else { return }
+                }
                 if wantsPlay {
                     try activateAudio()
                     engine.playImmediately(atRate: speed)

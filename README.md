@@ -8,7 +8,7 @@ The **Build Mochy for iPhone** workflow builds an arm64 iOS app and uploads an I
 
 ## Status
 
-The preview includes local audio and CSV import, playlists, likes, listening activity, queue, playback controls, a sleep timer, background audio configuration, AirPlay, and lyrics from LRCLIB or a file. It has online source adapters for YouTube Music, Monochrome and JioSaavn. Availability and playable formats vary by provider. The Android feature inventory documents work still needed for parity.
+The preview includes local audio and CSV import, playlists, likes, listening activity, queue, playback controls, a sleep timer, background audio configuration, AirPlay, and lyrics from LRCLIB or a file. It has online source adapters for YouTube Music, Monochrome and JioSaavn. Availability and playable formats vary by provider. The [Android port audit](ANDROID-PORT-AUDIT.md) documents work still needed for parity.
 
 ## Credits
 
