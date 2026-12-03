@@ -56,6 +56,58 @@ final class MochyUITests: XCTestCase {
     }
 
     @MainActor
+    func testAnimationSettingsPersistAndDisableSpeedControl() {
+        let app = XCUIApplication()
+        app.launch()
+        openCustomisation(app)
+
+        let toggle = app.switches["app-animation-toggle"]
+        let slider = app.sliders["app-animation-speed"]
+        let value = app.staticTexts["app-animation-value"]
+        let rate = app.staticTexts["app-animation-rate-value"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10))
+        if toggle.value as? String == "0" { toggle.tap() }
+        XCTAssertTrue(slider.isEnabled)
+        slider.adjust(toNormalizedSliderPosition: 0)
+        XCTAssertEqual(rate.label, "0.5x")
+        slider.adjust(toNormalizedSliderPosition: 1)
+        XCTAssertEqual(rate.label, "2x")
+        XCTAssertEqual(value.label, "2x")
+        capture("Mochy Animation Settings", app)
+
+        toggle.tap()
+        XCTAssertEqual(value.label, "Off")
+        XCTAssertFalse(slider.isEnabled)
+
+        app.terminate()
+        app.launch()
+        openCustomisation(app)
+        XCTAssertTrue(value.waitForExistence(timeout: 10))
+        XCTAssertEqual(value.label, "Off")
+        XCTAssertEqual(rate.label, "2x")
+        XCTAssertFalse(slider.isEnabled)
+
+        toggle.tap()
+        XCTAssertTrue(slider.isEnabled)
+        slider.adjust(toNormalizedSliderPosition: 1.0 / 3.0)
+        XCTAssertEqual(value.label, "1x")
+    }
+
+    @MainActor
+    private func openCustomisation(_ app: XCUIApplication) {
+        let profile = app.buttons["tab-profile"]
+        XCTAssertTrue(profile.waitForExistence(timeout: 20))
+        profile.tap()
+        let settings = app.buttons["profile-settings"]
+        if !settings.isHittable { app.swipeUp() }
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        settings.tap()
+        let customisation = app.buttons["settings-customisation"]
+        XCTAssertTrue(customisation.waitForExistence(timeout: 10))
+        customisation.tap()
+    }
+
+    @MainActor
     func testFlagshipPlayerFromTrackLink() {
         let app = XCUIApplication()
         app.launch()

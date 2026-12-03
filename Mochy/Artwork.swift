@@ -54,7 +54,7 @@ struct RemoteArtwork<Placeholder: View>: View {
     let url: URL?
     var pixels: Int
     @ViewBuilder let placeholder: () -> Placeholder
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.mochyMotion) private var motion
     @State private var loaded: UIImage?
     @State private var loadedURL: URL?
 
@@ -86,7 +86,7 @@ struct RemoteArtwork<Placeholder: View>: View {
     }
 
     private func display(_ image: UIImage, url: URL) {
-        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.24)) {
+        withAnimation(motion.animate(.easeOut(duration: 0.24))) {
             loadedURL = url
             loaded = image
         }

@@ -3,7 +3,8 @@ import UIKit
 
 struct AmbientBackdrop: View {
     let track: Track?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.mochyMotion) private var motion
+    private var reduceMotion: Bool { !motion.enabled }
     @Environment(\.scenePhase) private var phase
     @EnvironmentObject private var library: Library
     @State private var colors: [Float] = []
@@ -13,7 +14,7 @@ struct AmbientBackdrop: View {
             Color(hex: 0x252034)
             if !colors.isEmpty {
                 TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion || phase != .active)) { frame in
-                    let time = reduceMotion ? 0 : frame.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 100)
+                    let time = reduceMotion ? 0 : (frame.date.timeIntervalSinceReferenceDate * motion.rate).truncatingRemainder(dividingBy: 100)
                     Rectangle().fill(Shader(function: .init(library: .default, name: "mochyAmbient"),
                                             arguments: [.boundingRect, .float(time), .floatArray(colors)]))
                 }
@@ -30,7 +31,7 @@ struct AmbientBackdrop: View {
                 image = await ArtworkLoader.image(for: url, pixels: 240)
             } else { image = nil }
             guard !Task.isCancelled else { return }
-            withAnimation(reduceMotion ? nil : .easeInOut(duration: 1.4)) {
+            withAnimation(motion.animate(.easeInOut(duration: 1.4))) {
                 colors = image?.cgImage.map(Self.sample) ?? []
             }
         }

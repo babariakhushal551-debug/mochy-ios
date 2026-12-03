@@ -29,7 +29,8 @@ private extension EnvironmentValues {
 }
 
 struct LaunchMotion: ViewModifier {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.mochyMotion) private var motion
+    private var reduceMotion: Bool { !motion.enabled }
     @State private var target = CGRect.zero
     @State private var fly = false
     @State private var shrink = false
@@ -60,28 +61,29 @@ struct LaunchMotion: ViewModifier {
                     }
                 }
             }
-            .task {
+            .task(id: motion) {
                 guard !done else { return }
                 if reduceMotion { done = true; return }
-                do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
-                withAnimation(.timingCurve(0.55, 0, 0.1, 1, duration: 0.66)) { fly = true }
-                withAnimation(.timingCurve(0.45, 0, 0.1, 1, duration: 0.66)) { shrink = true }
-                do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
-                withAnimation(.easeOut(duration: 0.52)) { reveal = true }
-                do { try await Task.sleep(for: .milliseconds(580)) } catch { return }
+                do { try await Task.sleep(for: .seconds(motion.seconds(0.12))) } catch { return }
+                withAnimation(motion.animate(.timingCurve(0.55, 0, 0.1, 1, duration: 0.66))) { fly = true }
+                withAnimation(motion.animate(.timingCurve(0.45, 0, 0.1, 1, duration: 0.66))) { shrink = true }
+                do { try await Task.sleep(for: .seconds(motion.seconds(0.08))) } catch { return }
+                withAnimation(motion.animate(.easeOut(duration: 0.52))) { reveal = true }
+                do { try await Task.sleep(for: .seconds(motion.seconds(0.58))) } catch { return }
                 done = true
             }
     }
 }
 
 private struct LaunchRise: ViewModifier {
+    @Environment(\.mochyMotion) private var motion
     @Environment(\.launchRevealed) private var revealed
     let order: Int
 
     func body(content: Content) -> some View {
         content.opacity(revealed ? 1 : 0)
             .offset(y: revealed ? 0 : 56)
-            .animation(.timingCurve(0.2, 0, 0, 1, duration: 0.52).delay(Double(order) * 0.05), value: revealed)
+            .animation(motion.animate(.timingCurve(0.2, 0, 0, 1, duration: 0.52).delay(Double(order) * 0.05)), value: revealed)
     }
 }
 

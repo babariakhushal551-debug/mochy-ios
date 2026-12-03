@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 struct SearchScreen: View {
     var openProfile: () -> Void
     var requestFocus: Int
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.mochyMotion) private var motion
     @EnvironmentObject private var library: Library
     @EnvironmentObject private var player: Player
     @AppStorage("pauseSearchHistory") private var pauseHistory = false
@@ -30,7 +30,7 @@ struct SearchScreen: View {
                     .opacity(collapsedHeader ? 0 : 1)
                     .clipped()
                     .accessibilityHidden(collapsedHeader)
-                    .animation(reduceMotion ? nil : .timingCurve(0.57, 0.53, 0, 1, duration: 0.9),
+                    .animation(motion.animate(.timingCurve(0.57, 0.53, 0, 1, duration: 0.9)),
                                value: collapsedHeader)
                 MochySearchField(placeholder: "Search for tracks, albums, lyrics…", identifier: "catalog-search",
                                  text: $query, requestFocus: requestFocus, dismissFocus: dismissFocus,
@@ -807,7 +807,8 @@ struct NowPlayingScreen: View {
     @EnvironmentObject private var player: Player
     @EnvironmentObject private var library: Library
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.mochyMotion) private var motion
+    private var reduceMotion: Bool { !motion.enabled }
     @AppStorage("playerStyle") private var style = "Artwork"
     @State private var panel = Panel.player
     @GestureState private var artworkDrag: CGFloat = 0
@@ -906,7 +907,7 @@ struct NowPlayingScreen: View {
                 .clipped()
                 .transition(.opacity)
                 .offset(x: reduceMotion ? 0 : artworkDrag * 0.32)
-                .animation(reduceMotion ? nil : .easeInOut(duration: 0.33), value: track.id)
+                .animation(motion.animate(.easeInOut(duration: 0.33)), value: track.id)
                 .matchedGeometryEffect(id: "artwork", in: playerPageMotion)
                 LinearGradient(stops: [.init(color: .black.opacity(0.34), location: 0),
                                        .init(color: .clear, location: 0.22),
@@ -947,7 +948,7 @@ struct NowPlayingScreen: View {
                 .id(track.id)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .transition(.opacity.combined(with: .offset(y: 7)))
-                .animation(reduceMotion ? nil : .easeInOut(duration: 0.28), value: track.id)
+                .animation(motion.animate(.easeInOut(duration: 0.28)), value: track.id)
                 .matchedGeometryEffect(id: "title-block", in: playerPageMotion)
                 Button { library.change { $0.like(track) } } label: {
                     let liked = library.data.liked.contains(track.id)
@@ -1018,7 +1019,7 @@ struct NowPlayingScreen: View {
         .buttonStyle(.plain)
         .scaleEffect(y: reduceMotion ? 1 : 1 + pagePull / 450, anchor: .bottom)
         .offset(y: reduceMotion ? 0 : -pagePull * 0.45)
-        .animation(reduceMotion ? nil : .interpolatingSpring(stiffness: 280, damping: 33.47), value: pagePull == 0)
+        .animation(motion.animate(.interpolatingSpring(stiffness: 280, damping: 33.47)), value: pagePull == 0)
         .simultaneousGesture(DragGesture(minimumDistance: 18)
             .updating($pagePull) { drag, state, _ in
                 if abs(drag.translation.height) > abs(drag.translation.width) {
@@ -1103,11 +1104,10 @@ struct NowPlayingScreen: View {
         guard page != panel else { return }
         cardTransition = page == .player || panel == .player
         let animation: Animation
-        if reduceMotion { animation = .easeInOut(duration: 0.16) }
-        else if page == .player { animation = .interpolatingSpring(stiffness: 280, damping: 33.47) }
+        if page == .player { animation = .interpolatingSpring(stiffness: 280, damping: 33.47) }
         else if panel == .player { animation = .interpolatingSpring(stiffness: 230, damping: 24.87) }
         else { animation = .timingCurve(0.4, 0, 0.2, 1, duration: 0.42) }
-        withAnimation(animation) { panel = page }
+        withAnimation(motion.animate(animation)) { panel = page }
     }
 
     private func cycleRepeat() {
@@ -1129,7 +1129,8 @@ private struct MochySeekBar: View {
     let duration: Double
     let editing: (Double?) -> Void
     let commit: (Double) -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.mochyMotion) private var motion
+    private var reduceMotion: Bool { !motion.enabled }
     @GestureState private var touching = false
     @State private var stretch: CGFloat = 0
 
@@ -1142,7 +1143,7 @@ private struct MochySeekBar: View {
                 Capsule().fill(.white).frame(width: max(0, frame.size.width * proportion))
             }.frame(height: trackHeight)
                 .scaleEffect(x: 1 + abs(stretch) / max(1, frame.size.width), y: 1, anchor: stretch < 0 ? .trailing : .leading)
-                .animation(reduceMotion ? nil : .interpolatingSpring(stiffness: 420, damping: 18.45), value: touching)
+                .animation(motion.animate(.interpolatingSpring(stiffness: 420, damping: 18.45)), value: touching)
                 .frame(maxHeight: .infinity)
                 .contentShape(Rectangle())
                 .gesture(DragGesture(minimumDistance: 0)
@@ -1174,7 +1175,7 @@ private struct MochySeekBar: View {
 
     private func resetDrag() {
         editing(nil)
-        withAnimation(reduceMotion ? nil : .interpolatingSpring(stiffness: 420, damping: 18.45)) { stretch = 0 }
+        withAnimation(motion.animate(.interpolatingSpring(stiffness: 420, damping: 18.45))) { stretch = 0 }
     }
 
     private func time(_ x: CGFloat, in width: CGFloat) -> Double {

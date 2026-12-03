@@ -21,6 +21,7 @@ struct MochyApp: App {
         WindowGroup {
             MochyHome()
                 .modifier(LaunchMotion())
+                .modifier(MochyMotionScope())
                 .environmentObject(library)
                 .environmentObject(player)
                 .tint(Color(red: 0.73, green: 0.58, blue: 0.96))
@@ -33,7 +34,7 @@ struct MochyApp: App {
 struct MochyHome: View {
     @EnvironmentObject private var library: Library
     @EnvironmentObject private var player: Player
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.mochyMotion) private var motion
     @State private var tab = 0
     @State private var searchFocus = 0
     @State private var lastSearchTap = Date.distantPast
@@ -77,7 +78,7 @@ struct MochyHome: View {
             }
             .foregroundStyle(.white)
             .mochyLaunchRise(3)
-            .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.86), value: player.track != nil)
+            .animation(motion.animate(.spring(response: 0.34, dampingFraction: 0.86)), value: player.track != nil)
         }
         .fullScreenCover(isPresented: $showPlayer) { NowPlayingScreen() }
         .fileImporter(isPresented: $showFiles, allowedContentTypes: [.audio, .commaSeparatedText], allowsMultipleSelection: true) { result in
@@ -151,7 +152,7 @@ struct MochyHome: View {
             .foregroundStyle(.white)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: tab == index)
+            .animation(motion.animate(.easeOut(duration: 0.2)), value: tab == index)
         }
         .buttonStyle(MochyPressStyle(scale: 0.85))
         .accessibilityLabel(title)

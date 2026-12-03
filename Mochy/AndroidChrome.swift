@@ -3,7 +3,7 @@ import SwiftUI
 struct NavigationHighlight: View {
     let tab: Int
     let slot: CGFloat
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.mochyMotion) private var motion
     @State private var leading: CGFloat?
     @State private var trailing: CGFloat?
 
@@ -20,46 +20,48 @@ struct NavigationHighlight: View {
             .onChange(of: tab) { previous, current in
                 let lead = Animation.spring(response: 0.24, dampingFraction: 0.82)
                 let trail = Animation.spring(response: 0.37, dampingFraction: 0.82)
-                withAnimation(reduceMotion ? nil : current > previous ? trail : lead) { leading = CGFloat(current) }
-                withAnimation(reduceMotion ? nil : current > previous ? lead : trail) { trailing = CGFloat(current) }
+                withAnimation(motion.animate(current > previous ? trail : lead)) { leading = CGFloat(current) }
+                withAnimation(motion.animate(current > previous ? lead : trail)) { trailing = CGFloat(current) }
             }
     }
 }
 
 struct MochyPressStyle: ButtonStyle {
     let scale: CGFloat
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.mochyMotion) private var motion
+    private var reduceMotion: Bool { !motion.enabled }
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .scaleEffect(configuration.isPressed && !reduceMotion ? scale : 1)
-            .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.68), value: configuration.isPressed)
+            .animation(motion.animate(.spring(response: 0.22, dampingFraction: 0.68)), value: configuration.isPressed)
     }
 }
 
 struct MochyPlayGlyph: View {
     let playing: Bool
     var compact = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.mochyMotion) private var motion
+    private var reduceMotion: Bool { !motion.enabled }
     @State private var showsPause: Bool?
     @State private var squash = 1.0
 
     var body: some View {
         MochyTransportIcon(kind: (showsPause ?? playing) ? .pause : .play, compact: compact)
             .scaleEffect(squash)
-            .task(id: playing) {
+            .task(id: [playing, motion.enabled]) {
                 guard let showsPause, !reduceMotion else {
                     self.showsPause = playing
                     squash = 1
                     return
                 }
                 if showsPause != playing {
-                    withAnimation(.easeIn(duration: 0.11)) { squash = 0.5 }
-                    do { try await Task.sleep(for: .milliseconds(110)) } catch { return }
+                    withAnimation(motion.animate(.easeIn(duration: 0.11))) { squash = 0.5 }
+                    do { try await Task.sleep(for: .seconds(motion.seconds(0.11))) } catch { return }
                     guard !Task.isCancelled else { return }
                     self.showsPause = playing
                 }
-                withAnimation(.spring(response: 0.31, dampingFraction: 0.34)) { squash = 1 }
+                withAnimation(motion.animate(.spring(response: 0.31, dampingFraction: 0.34))) { squash = 1 }
             }
     }
 }
@@ -69,13 +71,14 @@ struct MochySkipButton: View {
     var backwards = false
     var compact = false
     var action: () -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.mochyMotion) private var motion
+    private var reduceMotion: Bool { !motion.enabled }
     @State private var cycle = 0.0
 
     var body: some View {
         Button {
             if !reduceMotion {
-                withAnimation(.interpolatingSpring(stiffness: 320, damping: 21.47)) { cycle += 1 }
+                withAnimation(motion.animate(.interpolatingSpring(stiffness: 320, damping: 21.47))) { cycle += 1 }
             }
             action()
         } label: {
@@ -236,7 +239,8 @@ struct MochySectionHeading: View {
 
 // LibraryImport.kt scrolls one set of four services every 10.4 seconds.
 struct LibraryProviderMarquee: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.mochyMotion) private var motion
+    private var reduceMotion: Bool { !motion.enabled }
     @Environment(\.scenePhase) private var scenePhase
     @State private var start = Date()
     private let providers = ["ProviderSpotify", "ProviderApple", "ProviderTidal", "ProviderYouTube"]
@@ -246,7 +250,7 @@ struct LibraryProviderMarquee: View {
             let setWidth: CGFloat = 70 * CGFloat(providers.count)
             let sets = Int(ceil(area.size.width / setWidth)) + 1
             TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion || scenePhase != .active)) { frame in
-                let elapsed = max(0, frame.date.timeIntervalSince(start))
+                let elapsed = max(0, frame.date.timeIntervalSince(start)) * motion.rate
                 let travel = reduceMotion ? 0 : setWidth * elapsed.truncatingRemainder(dividingBy: 10.4) / 10.4
                 HStack(spacing: 14) {
                     ForEach(0..<(sets * providers.count), id: \.self) { index in
@@ -268,11 +272,12 @@ struct LibraryProviderMarquee: View {
 
 struct MochyLoadingDots: View {
     let label: String
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.mochyMotion) private var motion
+    private var reduceMotion: Bool { !motion.enabled }
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 0.12, paused: reduceMotion)) { context in
-            let tick = Int((context.date.timeIntervalSinceReferenceDate * 4).truncatingRemainder(dividingBy: 3))
+            let tick = motion.enabled ? Int((context.date.timeIntervalSinceReferenceDate * 4 * motion.rate).truncatingRemainder(dividingBy: 3)) : 0
             HStack(spacing: 6) {
                 ForEach(0..<3) { index in
                     Circle().fill(Color.white.opacity(index == tick ? 0.86 : 0.25)).frame(width: 6, height: 6)

@@ -5,7 +5,8 @@ import UniformTypeIdentifiers
 struct LyricsView: View {
     @EnvironmentObject private var library: Library
     @EnvironmentObject private var player: Player
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.mochyMotion) private var motion
+    private var reduceMotion: Bool { !motion.enabled }
     @AppStorage("lyricMotionStyle") private var motionStyle = LyricMotionStyle.rise
     @AppStorage("translatedVideoLyrics") private var showTranslation = false
     let track: Track
@@ -267,14 +268,14 @@ struct LyricsView: View {
                     .onEnded { _ in if manualScroll { resumeFollowing(after: 3.5) } })
                 .onChange(of: active, initial: true) { previous, current in
                     if !manualScroll, let current, current < lyrics.lines.count {
-                        withAnimation(reduceMotion || previous == current ? nil : scrollMotion) {
+                        withAnimation(previous == current ? nil : motion.animate(scrollMotion)) {
                             proxy.scrollTo(current, anchor: UnitPoint(x: 0.5, y: 0.18))
                         }
                     }
                 }
                 .onChange(of: manualScroll) { _, manual in
                     if !manual, let active, active < lyrics.lines.count {
-                        withAnimation(reduceMotion ? nil : scrollMotion) {
+                        withAnimation(motion.animate(scrollMotion)) {
                             proxy.scrollTo(active, anchor: UnitPoint(x: 0.5, y: 0.18))
                         }
                     }
@@ -309,8 +310,8 @@ struct LyricsView: View {
             VStack(alignment: line.background ? .center : right ? .trailing : .leading, spacing: 5) {
                 Group {
                     if active && !line.words.isEmpty {
-                        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !player.playing || reduceMotion)) { _ in
-                            let clock = player.playing && !reduceMotion ? player.engine.currentTime().seconds + offset : lyricTime
+                        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !player.playing)) { _ in
+                            let clock = player.playing ? player.engine.currentTime().seconds + offset : lyricTime
                             highlighted(line, at: clock.isFinite ? clock : lyricTime)
                                 .shadow(color: .white.opacity(motionStyle.glows && !reduceMotion ? 0.22 : 0), radius: 5)
                         }
@@ -331,8 +332,8 @@ struct LyricsView: View {
             .offset(y: motionStyle.rises && !manualScroll && !reduceMotion && distance > 0 ? min(CGFloat(distance) * 2, 12) : 0)
         }
         .buttonStyle(.plain)
-        .animation(reduceMotion ? nil : rowMotion.delay(motionStyle.rises && distance > 0 ? 0.055 * Double(min(distance, 5)) : 0), value: index)
-        .animation(reduceMotion ? nil : rowMotion, value: manualScroll)
+        .animation(motion.animate(rowMotion.delay(motionStyle.rises && distance > 0 ? 0.055 * Double(min(distance, 5)) : 0)), value: index)
+        .animation(motion.animate(rowMotion), value: manualScroll)
         .accessibilityLabel(translation.map { line.text + ", " + $0 } ?? line.text)
         .accessibilityAddTraits(active ? .isSelected : [])
     }
@@ -384,9 +385,9 @@ struct LyricsView: View {
     }
 
     private func interludeRow(_ gap: Interlude) -> some View {
-        let schedule = AnimationTimelineSchedule.animation(minimumInterval: 1.0 / 30, paused: !player.playing || reduceMotion)
+        let schedule = AnimationTimelineSchedule.animation(minimumInterval: 1.0 / 30, paused: !player.playing)
         return TimelineView(schedule) { _ in
-            let clock = player.playing && !reduceMotion ? player.engine.currentTime().seconds + offset : lyricTime
+            let clock = player.playing ? player.engine.currentTime().seconds + offset : lyricTime
             let elapsed = (clock.isFinite ? clock : lyricTime) - gap.start
             let progress: Double = min(1, max(0, elapsed / (gap.end - gap.start)))
             HStack(spacing: 7) {
@@ -400,7 +401,7 @@ struct LyricsView: View {
 
     private func interludeDot(_ index: Int, progress: Double, elapsed: Double) -> some View {
         let light: Double = min(1, max(0, (progress * 3 - Double(index)) / 0.55))
-        let angle: Double = elapsed * (2 * Double.pi / 2.6) - Double(index) * 0.9
+        let angle: Double = elapsed * motion.rate * (2 * Double.pi / 2.6) - Double(index) * 0.9
         let bob: CGFloat = reduceMotion ? 0 : CGFloat(1.8 * sin(angle))
         return Circle().fill(Color.white.opacity(0.3 + light * 0.7))
             .frame(width: 12, height: 12)
@@ -496,7 +497,7 @@ struct MiniLyricsTicker: View {
     let track: Track
     @EnvironmentObject private var library: Library
     @EnvironmentObject private var player: Player
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.mochyMotion) private var motion
     @State private var lyrics: Lyrics?
     @State private var retimed: Lyrics?
     @State private var searched = false
@@ -522,7 +523,7 @@ struct MiniLyricsTicker: View {
         .font(MochyUI.font(14, .semibold))
         .frame(maxWidth: .infinity, minHeight: 22, alignment: .leading)
         .clipped()
-        .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.82), value: line?.id)
+        .animation(motion.animate(.spring(response: 0.34, dampingFraction: 0.82)), value: line?.id)
         .accessibilityHidden(true)
         .task(id: track.id) {
             searched = false

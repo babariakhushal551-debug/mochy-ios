@@ -2,7 +2,8 @@ import SwiftUI
 
 struct MochyProfileScreen: View {
     @EnvironmentObject private var library: Library
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.mochyMotion) private var motion
+    private var reduceMotion: Bool { !motion.enabled }
     @AppStorage("username") private var username = ""
     @AppStorage("profile.code") private var code = ""
     @AppStorage("profile.created") private var joined = 0.0
@@ -23,7 +24,8 @@ struct MochyProfileScreen: View {
                     NavigationLink { MochyAboutScreen() } label: { versionCard }.buttonStyle(.plain)
                     NavigationLink {
                         SettingsScreen(exportLibrary: exportLibrary, editProfile: presentEdit)
-                    } label: { MochyPageCard(title: "Settings", detail: nil, icon: "gearshape") }.buttonStyle(.plain)
+                    } label: { MochyPageCard(title: "Settings", detail: nil, icon: "gearshape") }
+                        .buttonStyle(.plain).accessibilityIdentifier("profile-settings")
                 }.padding(.horizontal, 18)
             }.padding(.bottom, 18)
         }
@@ -136,7 +138,7 @@ struct MochyProfileScreen: View {
     }
 
     private func showDetails(_ show: Bool) {
-        withAnimation(reduceMotion ? nil : .timingCurve(0.2, 0, 0, 1, duration: show ? 0.76 : 0.64)) {
+        withAnimation(motion.animate(.timingCurve(0.2, 0, 0, 1, duration: show ? 0.76 : 0.64))) {
             detail = show
         }
     }
@@ -226,6 +228,7 @@ struct SettingsScreen: View {
                     } label: {
                         MochyPageCard(title: item.title, detail: nil, icon: item.icon)
                     }.buttonStyle(.plain)
+                        .accessibilityIdentifier("settings-\(item.title.lowercased())")
                 }
             }.padding(MochyUI.margin)
         }
@@ -256,6 +259,7 @@ struct SettingsScreen: View {
                             Text("Flagship").tag("Artwork")
                             Text("Compact").tag("Compact")
                         }.settingsRow()
+                        AnimationSettingsSection()
                     case "Storage":
                         Button(action: exportLibrary) {
                             MochyPageCard(title: "Export library", detail: "Liked songs and playlists as CSV", icon: "square.and.arrow.up")

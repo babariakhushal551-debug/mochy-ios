@@ -2,6 +2,11 @@ import SwiftUI
 import UIKit
 
 struct DiscoveryScreen: View {
+    private struct HeroCycle: Equatable {
+        let ids: [String]
+        let motion: MochyMotion
+    }
+
     @EnvironmentObject private var library: Library
     @EnvironmentObject private var player: Player
     @AppStorage("discovery.cache.v1") private var cache = Data()
@@ -10,7 +15,8 @@ struct DiscoveryScreen: View {
     @State private var picked: [CatalogShelf] = []
     @State private var heroIndex: Int? = 0
     @State private var heroVisible = true
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.mochyMotion) private var motion
+    private var reduceMotion: Bool { !motion.enabled }
     @State private var loading = false
     @State private var loaded = false
     @State private var failed = false
@@ -52,14 +58,14 @@ struct DiscoveryScreen: View {
         .refreshable { await reload() }
         .task { if !loaded { await reload() } }
         .task(id: seeds.map(\.id)) { await loadPicks(seeds) }
-        .task(id: heroes.map(\.entry.id)) {
+        .task(id: HeroCycle(ids: heroes.map(\.entry.id), motion: motion)) {
             heroIndex = 0
             guard !reduceMotion && heroes.count > 1 else { return }
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .milliseconds(5500)) } catch { return }
                 guard !Task.isCancelled else { return }
                 guard heroVisible, !heroes.isEmpty else { continue }
-                withAnimation(.timingCurve(0.32, 0, 0.15, 1, duration: 1.15)) {
+                withAnimation(motion.animate(.timingCurve(0.32, 0, 0.15, 1, duration: 1.15))) {
                     heroIndex = ((heroIndex ?? 0) + 1) % heroes.count
                 }
             }
