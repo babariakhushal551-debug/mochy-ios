@@ -685,7 +685,7 @@ enum Catalog {
         return await lyricRequests.value(for: key) { await findLyrics(for: track, excluding: source) }
     }
 
-    static func lyricOffset(for id: String, lyrics: Lyrics) async -> Double? {
+    static func lyricTimingMap(for id: String, lyrics: Lyrics) async -> SongVideoMap? {
         guard youtubeID(id) == id, lyrics.timingQuality > 0, lyrics.lines.count >= 4 else { return nil }
         guard let response = try? await innerTube(youtube, endpoint: "player", client: "IOS", version: "21.03.1", id: "5",
             agent: "com.google.ios.youtube/21.03.1 (iPhone16,2; U; CPU iOS 18_2 like Mac OS X;)",
@@ -693,6 +693,7 @@ enum Catalog {
         let captions = (response["captions"] as? [String: Any])?["playerCaptionsTracklistRenderer"] as? [String: Any]
         let tracks = captions?["captionTracks"] as? [[String: Any]] ?? []
         let ranked = tracks.filter { ($0["kind"] as? String) == "asr" } + tracks.filter { ($0["kind"] as? String) != "asr" }
+        var best: CaptionAligner.Alignment?
         for entry in ranked.prefix(3) {
             guard !Task.isCancelled else { break }
             guard let raw = entry["baseUrl"] as? String, let url = secureURL(URL(string: raw)),
@@ -702,24 +703,32 @@ enum Catalog {
             parts.queryItems = (parts.queryItems ?? []).filter { $0.name != "fmt" } + [.init(name: "fmt", value: "json3")]
             guard let endpoint = parts.url, let data = try? await lyricData(endpoint),
                   let body = try? JSONDecoder().decode(TimedCaptionResponse.self, from: data),
-                  let offset = CaptionTiming.offset(lyrics: lyrics, cues: body.cues) else { continue }
-            return offset
+                  let alignment = CaptionAligner.align(lyrics: lyrics, cues: body.cues) else { continue }
+            if (entry["kind"] as? String) == "asr" { return alignment.map }
+            if alignment.matchedLines > (best?.matchedLines ?? 0) { best = alignment }
         }
-        return nil
+        return best?.map
     }
 
     private struct TimedCaptionResponse: Decodable {
         struct Event: Decodable {
-            struct Segment: Decodable { let utf8: String?; let tOffsetMs: Double? }
-            let tStartMs: Double?
+            struct Segment: Decodable { let utf8: String?; let tOffsetMs: Int? }
+            let tStartMs: Int?
+            let dDurationMs: Int?
             let segs: [Segment]?
         }
         let events: [Event]
-        var cues: [CaptionTiming.Cue] {
+        var cues: [CaptionAligner.Cue] {
             events.flatMap { event in
-                guard let start = event.tStartMs else { return [CaptionTiming.Cue]() }
-                return (event.segs ?? []).compactMap { segment in
-                    segment.utf8.map { CaptionTiming.Cue(time: (start + (segment.tOffsetMs ?? 0)) / 1000, text: $0) }
+                guard let start = event.tStartMs, (0...86_400_000).contains(start) else { return [CaptionAligner.Cue]() }
+                let segments = event.segs ?? []
+                let duration = min(60_000, max(0, event.dDurationMs ?? 0))
+                return segments.enumerated().compactMap { index, segment -> CaptionAligner.Cue? in
+                    guard let text = segment.utf8?.nonEmpty, !text.hasPrefix("[") else { return nil }
+                    let from = min(60_000, max(0, segment.tOffsetMs ?? 0))
+                    let next = segments.indices.contains(index + 1) ? segments[index + 1].tOffsetMs : nil
+                    let to = max(from, min(60_000, next ?? duration))
+                    return CaptionAligner.Cue(startMs: start + from, endMs: start + to, text: text)
                 }
             }
         }

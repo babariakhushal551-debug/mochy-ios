@@ -23,11 +23,14 @@ struct LyricsView: View {
     @State private var timingMessage: String?
     @State private var matchingLine = false
     @State private var skippedSource: String?
+    @State private var retimed: Lyrics?
 
     private var captionKey: String? { player.recordingID.map { track.id + "|" + $0 } }
+    private var captionMap: SongVideoMap? { captionKey.flatMap { library.data.lyricCaptionMaps?[$0] } }
     private var offset: Double {
         if timingSheet { return timingDraft }
-        return library.data.lyricOffsets?[track.id] ?? captionKey.flatMap { library.data.lyricCaptionOffsets?[$0] } ?? 0
+        return library.data.lyricOffsets?[track.id] ??
+            (captionMap == nil ? captionKey.flatMap { library.data.lyricCaptionOffsets?[$0] } : nil) ?? 0
     }
     private var lyricTime: Double { player.position + offset }
     private var scrollMotion: Animation {
@@ -48,7 +51,7 @@ struct LyricsView: View {
                 MochyLoadingDots(label: "Finding lyrics").frame(maxHeight: .infinity)
             } else if let lyrics {
                 if lyrics.timingQuality == 0 { plain(lyrics.raw) }
-                else { timed(lyrics) }
+                else { timed(retimed ?? lyrics) }
             } else {
                 ContentUnavailableView("Lyrics unavailable", systemImage: "quote.bubble",
                     description: Text("Try another source or import a lyrics file."))
@@ -58,16 +61,15 @@ struct LyricsView: View {
         .task(id: loadAttempt) { await load(refresh: loadAttempt > 0) }
         .task(id: CaptionRequest(recording: player.recordingID, text: lyrics?.raw)) {
             guard let lyrics, let recording = player.recordingID, let key = captionKey,
-                  library.data.lyricOffsets?[track.id] == nil, library.data.lyricCaptionOffsets?[key] == nil,
+                  library.data.lyricOffsets?[track.id] == nil, library.data.lyricCaptionMaps?[key] == nil,
                   source != "Imported" else { return }
-            if let amount = await Catalog.lyricOffset(for: recording, lyrics: lyrics), !Task.isCancelled,
+            if let map = await Catalog.lyricTimingMap(for: recording, lyrics: lyrics), !Task.isCancelled,
                library.data.lyrics[track.id] == lyrics.raw, library.data.lyricOffsets?[track.id] == nil {
-                library.change {
-                    var offsets = $0.lyricCaptionOffsets ?? [:]
-                    offsets[key] = amount
-                    $0.lyricCaptionOffsets = offsets
-                }
+                saveMap(map, key: key, resetManual: false)
             }
+        }
+        .onChange(of: RetimingInput(raw: lyrics?.raw, map: captionMap), initial: true) { _, value in
+            retimed = value.map.flatMap { map in lyrics?.retimed(using: map) }
         }
         .sheet(isPresented: $timingSheet) { timingControls }
         .onDisappear { recenter?.cancel() }
@@ -418,15 +420,25 @@ struct LyricsView: View {
     }
 
     private func syncTiming() async {
-        guard let lyrics, let recording = player.recordingID, !aligning else { return }
+        guard let lyrics, let recording = player.recordingID, let key = captionKey, !aligning else { return }
         aligning = true
         defer { aligning = false }
-        if let corrected = await Catalog.lyricOffset(for: recording, lyrics: lyrics),
+        if let corrected = await Catalog.lyricTimingMap(for: recording, lyrics: lyrics),
            library.data.lyrics[track.id] == lyrics.raw, player.recordingID == recording {
-            setTiming(corrected)
+            saveMap(corrected, key: key, resetManual: true)
+            timingDraft = 0
             timingMessage = "Matched to this recording’s captions."
         } else {
             timingMessage = "No matching timed captions were available."
+        }
+    }
+
+    private func saveMap(_ map: SongVideoMap, key: String, resetManual: Bool) {
+        library.change {
+            var maps = $0.lyricCaptionMaps ?? [:]
+            maps[key] = map
+            $0.lyricCaptionMaps = maps
+            if resetManual { $0.lyricOffsets?[track.id] = nil }
         }
     }
 
@@ -436,6 +448,11 @@ struct LyricsView: View {
     }
 }
 
+private struct RetimingInput: Equatable {
+    let raw: String?
+    let map: SongVideoMap?
+}
+
 // The line rolls one card-row at a time, as in Android MiniLyricsTicker.kt.
 struct MiniLyricsTicker: View {
     let track: Track
@@ -443,10 +460,13 @@ struct MiniLyricsTicker: View {
     @EnvironmentObject private var player: Player
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var lyrics: Lyrics?
+    @State private var retimed: Lyrics?
     @State private var searched = false
 
     var body: some View {
-        let auto = player.recordingID.flatMap { library.data.lyricCaptionOffsets?[track.id + "|" + $0] }
+        let key = player.recordingID.map { track.id + "|" + $0 }
+        let map = key.flatMap { library.data.lyricCaptionMaps?[$0] }
+        let auto = map == nil ? key.flatMap { library.data.lyricCaptionOffsets?[$0] } : nil
         let time = player.position + (library.data.lyricOffsets?[track.id] ?? auto ?? 0)
         let line = activeLine(at: time)
         ZStack(alignment: .leading) {
@@ -480,10 +500,13 @@ struct MiniLyricsTicker: View {
             if !Task.isCancelled { searched = true }
         }
         .onChange(of: library.data.lyrics[track.id]) { _, value in lyrics = value.map(Lyrics.init) }
+        .onChange(of: RetimingInput(raw: lyrics?.raw, map: map), initial: true) { _, value in
+            retimed = value.map.flatMap { map in lyrics?.retimed(using: map) }
+        }
     }
 
     private func activeLine(at time: Double) -> LyricLine? {
-        guard let lyrics else { return nil }
+        guard let lyrics = retimed ?? lyrics else { return nil }
         if let index = lyrics.highlightedIndex(at: time), !lyrics.lines[index].text.isEmpty { return lyrics.lines[index] }
         return nil
     }

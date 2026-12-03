@@ -201,6 +201,7 @@ struct LibraryData: Codable {
     var lyricSources: [String: String]? = nil
     var lyricOffsets: [String: Double]? = nil
     var lyricCaptionOffsets: [String: Double]? = nil
+    var lyricCaptionMaps: [String: SongVideoMap]? = nil
     var lyricAttributions: [String: Catalog.LyricAttribution]? = nil
     var downloads: [String: String] = [:]
     var queue: [String] = []
@@ -390,6 +391,11 @@ struct Lyrics {
     private static let wordStamp = try! NSRegularExpression(pattern: #"<(\d+:\d{2}(?:[.:]\d{1,3})?)>"#)
     private static let offsetPattern = try! NSRegularExpression(pattern: #"\[offset:\s*([+-]?\d+)\]"#, options: .caseInsensitive)
 
+    private init(raw: String, lines: [LyricLine]) {
+        self.raw = raw
+        self.lines = lines
+    }
+
     init(_ raw: String) {
         self.raw = raw
         var offset = 0.0
@@ -474,69 +480,23 @@ struct Lyrics {
         guard let last = lines.last, position < (last.words.last?.end ?? last.seconds + 5) else { return nil }
         return activeIndex(at: position + 0.3)
     }
-}
 
-// The constant-offset case of Android's CaptionAligner.kt. It only applies a shift
-// when independent, ordered lyric lines agree on that shift.
-enum CaptionTiming {
-    struct Cue: Sendable { let time: Double; let text: String }
-
-    static func offset(lyrics: Lyrics, cues: [Cue]) -> Double? {
-        let lines = lyrics.lines.prefix(240).filter { !$0.background && !$0.text.isEmpty }
-        guard lines.count >= 4 else { return nil }
-        let fragments = cues.prefix(5_000).compactMap { cue -> (Double, String)? in
-            guard cue.time.isFinite, (0...86_400).contains(cue.time),
-                  !cue.text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("[") else { return nil }
-            let text = normalize(cue.text)
-            return text.isEmpty ? nil : (cue.time, text)
-        }
-        var text = ""
-        var times: [Double] = []
-        for (time, fragment) in fragments {
-            text += fragment
-            times.append(contentsOf: repeatElement(time, count: fragment.utf16.count))
-        }
-        let words = text as NSString
-        guard words.length > 0 else { return nil }
-        var offsets: [(line: Int, seconds: Double)] = []
-        for line in lines {
-            let phrase = normalize(line.text)
-            guard phrase.count >= 9, phrase.utf16.count <= words.length else { continue }
-            var start = 0
-            while start < words.length {
-                let found = words.range(of: phrase, options: .literal,
-                                        range: NSRange(location: start, length: words.length - start))
-                guard found.location != NSNotFound else { break }
-                let offset = line.seconds - times[found.location]
-                if abs(offset) <= 30 { offsets.append((line.id, offset)) }
-                start = NSMaxRange(found)
+    // The Android retimer moves every line monotonically, then moves its words with it.
+    func retimed(using map: SongVideoMap) -> Lyrics {
+        var previous = 0
+        let mapped = lines.map { line -> LyricLine in
+            let original = Int(min(86_400, max(0, line.seconds)) * 1_000)
+            previous = max(previous, map.videoMs(at: original))
+            let start = Double(previous) / 1_000
+            let shift = start - line.seconds
+            let words = line.words.map { word in
+                LyricWord(text: word.text, start: max(0, word.start + shift),
+                          end: word.end.map { max(0, $0 + shift) })
             }
+            return LyricLine(id: line.id, seconds: start, text: line.text, words: words,
+                             voice: line.voice, background: line.background)
         }
-        guard !offsets.isEmpty else { return nil }
-        let sorted = offsets.sorted { $0.seconds < $1.seconds }
-        var best: [(line: Int, seconds: Double)] = []
-        var lower = 0
-        for upper in sorted.indices {
-            while sorted[upper].seconds - sorted[lower].seconds > 1.35 { lower += 1 }
-            if upper - lower + 1 > best.count { best = Array(sorted[lower...upper]) }
-        }
-        let distinct = Set(best.map(\.line))
-        guard distinct.count >= max(4, Int(Double(lines.count) * 0.18)),
-              best.count <= distinct.count * 2,
-              let first = distinct.min(), let last = distinct.max(),
-              lyrics.lines[last].seconds - lyrics.lines[first].seconds >= 10 else { return nil }
-        let median = best[best.count / 2].seconds
-        let rival = sorted.filter { abs($0.seconds - median) > 1.5 }
-        let competing = rival.contains { anchor in
-            Set(rival.filter { abs($0.seconds - anchor.seconds) <= 0.67 }.map(\.line)).count >= distinct.count
-        }
-        return competing ? nil : (median * 100).rounded() / 100
-    }
-
-    private static func normalize(_ input: String) -> String {
-        let normalized = input.precomposedStringWithCompatibilityMapping
-            .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
-        return String(normalized.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) })
+        return Lyrics(raw: raw, lines: mapped)
     }
 }
 

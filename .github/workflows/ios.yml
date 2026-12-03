@@ -27,7 +27,8 @@ jobs:
       - name: Check migration, lyric timing and catalog parsing
         run: |
           mkdir -p build
-          xcrun swiftc Mochy/Models.swift Mochy/PlaylistCSV.swift Mochy/Catalog.swift Checks/main.swift -o build/model-checks
+          xcrun swiftc Mochy/Models.swift Mochy/PlaylistCSV.swift Mochy/Catalog.swift \
+            Mochy/SongVideoMap.swift Mochy/CaptionAligner.swift Checks/main.swift -o build/model-checks
           build/model-checks
       - name: Build and package
         run: bash Scripts/build-ipa.sh
@@ -44,7 +45,8 @@ jobs:
         continue-on-error: true
         timeout-minutes: 2
         run: |
-          xcrun swiftc Mochy/Models.swift Mochy/Catalog.swift Checks/LiveCatalog.swift -o build/live-catalog
+          xcrun swiftc Mochy/Models.swift Mochy/Catalog.swift Mochy/SongVideoMap.swift Mochy/CaptionAligner.swift \
+            Checks/LiveCatalog.swift -o build/live-catalog
           build/live-catalog
       - name: Verify launch and library persistence in the iPhone simulator
         run: |

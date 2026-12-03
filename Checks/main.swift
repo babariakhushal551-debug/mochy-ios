@@ -70,11 +70,35 @@ let verse = ["Listen for the turning tide", "Carry the lantern down", "Follow th
 let lateLyrics = Lyrics(verse.enumerated().map { index, line in
     Lyrics.stamp(milliseconds: (index + 2) * 5000 + 8500) + line
 }.joined(separator: "\n"))
-let captionCues = verse.enumerated().map { CaptionTiming.Cue(time: Double(($0.offset + 2) * 5), text: $0.element) }
-verify(CaptionTiming.offset(lyrics: lateLyrics, cues: captionCues) == 8.5,
+let captionCues = verse.enumerated().map { CaptionAligner.Cue(startMs: ($0.offset + 2) * 5_000,
+                                                          endMs: ($0.offset + 2) * 5_000 + 2_800, text: $0.element) }
+let captionMatch = CaptionAligner.align(lyrics: lateLyrics, cues: captionCues)
+verify(captionMatch?.map.delta(at: 18_500) == -8_500,
        "recover an 8.5 second lyric delay from the actual recording's captions")
-verify(CaptionTiming.offset(lyrics: lateLyrics, cues: Array(captionCues.prefix(2))) == nil,
+verify(CaptionAligner.align(lyrics: lateLyrics, cues: Array(captionCues.prefix(2))) == nil,
        "reject sparse caption alignment")
+let longerVerse = verse + ["Over the fields of silver grass", "Under the fading evening star",
+                          "There is a letter on the sill", "And all the clocks have fallen still"]
+let albumLyrics = Lyrics(longerVerse.enumerated().map { index, line in
+    Lyrics.stamp(milliseconds: 10_000 + index * 5_000) + line
+}.joined(separator: "\n"))
+let editedCaptions = longerVerse.enumerated().flatMap { index, line -> [CaptionAligner.Cue] in
+    let songTime = 10_000 + index * 5_000
+    let videoTime = songTime + 5_000 + songTime * 3 / 100 + (index >= 4 ? 20_000 : 0)
+    return line.split(separator: " ").enumerated().map { word, label in
+        let start = videoTime + word * 300
+        return CaptionAligner.Cue(startMs: start, endMs: start + 280, text: String(label))
+    }
+}
+let editedMap = CaptionAligner.align(lyrics: albumLyrics, cues: editedCaptions)?.map
+verify(editedMap?.runs.count == 2, "separate album-to-video timing before and after an inserted skit")
+verify(editedMap.map { abs($0.delta(at: 20_000) - 5_600) <= 250 && abs($0.delta(at: 40_000) - 26_200) <= 250 } == true,
+       "follow gradual timing drift on both sides of a video edit")
+let shiftedWords = enhanced.retimed(using: SongVideoMap(runs: [
+    .init(fromSongMs: 0, toSongMs: 10_000, deltaMs: 12_000)
+]))
+verify(shiftedWords.lines[0].seconds == 13.5 && shiftedWords.lines[0].words[1].end == 14.5 &&
+       shiftedWords.lines.map(\.text) == enhanced.lines.map(\.text), "retime both captions and their word highlights")
 verify(lateLyrics.highlightedIndex(at: 18.25) == 0 && lateLyrics.highlightedIndex(at: 100) == nil,
        "use Android's 300 millisecond lead and clear the last line during the outro")
 verify(youtubeID("https://youtu.be/dQw4w9WgXcQ?si=x") == "dQw4w9WgXcQ", "read YouTube short links")
