@@ -638,16 +638,16 @@ enum Catalog {
             if let url = streamURL(format), !excluding.contains(url),
                await checkRange(url, start: max(0, length - 32)) {
                 let formatSeconds = string(format["approxDurationMs"]).flatMap(Double.init).map { $0 / 1000 }
-                return PlayableMedia(url: url, duration: lengthSeconds ?? PlaybackDuration.valid(formatSeconds))
+                return PlayableMedia(url: url, duration: lengthSeconds ?? PlaybackDuration.valid(formatSeconds), recordingID: id)
             }
         }
         if let hls = stream["hlsManifestUrl"] as? String, let url = secureURL(URL(string: hls)),
            !excluding.contains(url), await checkRange(url) {
-            return PlayableMedia(url: url, duration: lengthSeconds)
+            return PlayableMedia(url: url, duration: lengthSeconds, recordingID: id)
         }
         for format in (stream["formats"] as? [[String: Any]] ?? []).prefix(2) {
             if let url = streamURL(format), !excluding.contains(url), await checkRange(url) {
-                return PlayableMedia(url: url, duration: lengthSeconds)
+                return PlayableMedia(url: url, duration: lengthSeconds, recordingID: id)
             }
         }
         return nil
@@ -680,13 +680,13 @@ enum Catalog {
         let contributorURL: URL?
     }
 
-    static func lyrics(for track: Track) async -> LyricMatch? {
-        await lyricRequests.value(for: track) { await findLyrics(for: track) }
+    static func lyrics(for track: Track, excluding source: String? = nil) async -> LyricMatch? {
+        let key = track.id + "|" + (source ?? "")
+        return await lyricRequests.value(for: key) { await findLyrics(for: track, excluding: source) }
     }
 
-    static func lyricOffset(for track: Track, lyrics: Lyrics) async -> Double? {
-        guard track.source == .youtube, let id = youtubeID(String(track.id.dropFirst(3))),
-              lyrics.timingQuality > 0, lyrics.lines.count >= 4 else { return nil }
+    static func lyricOffset(for id: String, lyrics: Lyrics) async -> Double? {
+        guard youtubeID(id) == id, lyrics.timingQuality > 0, lyrics.lines.count >= 4 else { return nil }
         guard let response = try? await innerTube(youtube, endpoint: "player", client: "IOS", version: "21.03.1", id: "5",
             agent: "com.google.ios.youtube/21.03.1 (iPhone16,2; U; CPU iOS 18_2 like Mac OS X;)",
             body: ["videoId": id]) else { return nil }
@@ -725,20 +725,22 @@ enum Catalog {
         }
     }
 
-    private static func findLyrics(for track: Track) async -> LyricMatch? {
+    private static func findLyrics(for track: Track, excluding source: String?) async -> LyricMatch? {
         await withTaskGroup(of: LyricMatch?.self) { group in
             let id = track.source == .youtube ? youtubeID(String(track.id.dropFirst(3))) : nil
             let sources = ["YouTube Music", "LRCLIB", "SimpMusic", "LyricsPlus", "Unison", "Better Lyrics"]
             if track.artist.nonEmpty != nil {
-                group.addTask { await fromLyricsPlus(track) }
-                group.addTask { await fromLRCLIB(track) }
-                group.addTask { await fromBetterLyrics(track) }
+                if source != "LyricsPlus" { group.addTask { await fromLyricsPlus(track) } }
+                if source != "LRCLIB" { group.addTask { await fromLRCLIB(track) } }
+                if source != "Better Lyrics" { group.addTask { await fromBetterLyrics(track) } }
             }
             if let id {
-                group.addTask { await fromSimpMusic(track, id: id) }
-                group.addTask { await fromYouTubeMusic(track, id: id) }
+                if source != "SimpMusic" { group.addTask { await fromSimpMusic(track, id: id) } }
+                if source != "YouTube Music" {
+                    group.addTask { await fromYouTubeMusic(track, id: id, allowBetterLyrics: source != "Better Lyrics") }
+                }
             }
-            if id != nil || track.artist.nonEmpty != nil {
+            if source != "Unison", id != nil || track.artist.nonEmpty != nil {
                 group.addTask { await fromUnison(track, id: id) }
             }
             var best: LyricMatch?
@@ -942,11 +944,11 @@ enum Catalog {
         return nil
     }
 
-    private static func fromYouTubeMusic(_ track: Track, id: String) async -> LyricMatch? {
+    private static func fromYouTubeMusic(_ track: Track, id: String, allowBetterLyrics: Bool) async -> LyricMatch? {
         guard let next = try? await nextResponse(RadioCursor(videoID: id, playlistID: nil)),
               !Task.isCancelled else { return nil }
         // A pasted video link may not have a title and artist until the watch page loads.
-        if track.artist.nonEmpty == nil, let matched = radioTracks(next).first(where: { $0.id == track.id }),
+        if allowBetterLyrics, track.artist.nonEmpty == nil, let matched = radioTracks(next).first(where: { $0.id == track.id }),
            matched.artist.nonEmpty != nil {
             async let better = fromBetterLyrics(matched)
             async let fallback = fromYouTubeLyricsTab(next)
@@ -1001,11 +1003,11 @@ enum Catalog {
 private actor LyricRequests {
     private var pending: [String: Task<Catalog.LyricMatch?, Never>] = [:]
 
-    func value(for track: Track, fetch: @escaping @Sendable () async -> Catalog.LyricMatch?) async -> Catalog.LyricMatch? {
-        if let task = pending[track.id] { return await task.value }
+    func value(for key: String, fetch: @escaping @Sendable () async -> Catalog.LyricMatch?) async -> Catalog.LyricMatch? {
+        if let task = pending[key] { return await task.value }
         let task = Task { await fetch() }
-        pending[track.id] = task
-        defer { pending[track.id] = nil }
+        pending[key] = task
+        defer { pending[key] = nil }
         return await task.value
     }
 }

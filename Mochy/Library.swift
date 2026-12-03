@@ -59,6 +59,9 @@ final class Library: ObservableObject {
 
     func storeLyrics(_ text: String, source: String, attribution: Catalog.LyricAttribution?, trackID: String) {
         change {
+            if $0.lyrics[trackID] != text {
+                $0.lyricCaptionOffsets = $0.lyricCaptionOffsets?.filter { !$0.key.hasPrefix(trackID + "|") }
+            }
             $0.lyrics[trackID] = text
             var sources = $0.lyricSources ?? [:]
             sources[trackID] = source

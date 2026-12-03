@@ -21,8 +21,14 @@ struct LyricsView: View {
     @State private var timingDraft = 0.0
     @State private var aligning = false
     @State private var timingMessage: String?
+    @State private var matchingLine = false
+    @State private var skippedSource: String?
 
-    private var offset: Double { timingSheet ? timingDraft : library.data.lyricOffsets?[track.id] ?? 0 }
+    private var captionKey: String? { player.recordingID.map { track.id + "|" + $0 } }
+    private var offset: Double {
+        if timingSheet { return timingDraft }
+        return library.data.lyricOffsets?[track.id] ?? captionKey.flatMap { library.data.lyricCaptionOffsets?[$0] } ?? 0
+    }
     private var lyricTime: Double { player.position + offset }
     private var scrollMotion: Animation {
         motionStyle.rises ? .timingCurve(0.42, 0, 0.16, 1, duration: 0.95) : .timingCurve(0.5, 0.45, 0, 1, duration: 0.95)
@@ -31,6 +37,13 @@ struct LyricsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if matchingLine {
+                HStack {
+                    Text("Tap a line when you hear it start.").font(MochyUI.font(13))
+                    Spacer()
+                    Button("Cancel") { matchingLine = false }
+                }.padding(.horizontal, 36).padding(.bottom, 9)
+            }
             if busy && lyrics == nil {
                 MochyLoadingDots(label: "Finding lyrics").frame(maxHeight: .infinity)
             } else if let lyrics {
@@ -43,11 +56,17 @@ struct LyricsView: View {
             footer
         }
         .task(id: loadAttempt) { await load(refresh: loadAttempt > 0) }
-        .task(id: lyrics?.raw) {
-            guard let lyrics, library.data.lyricOffsets?[track.id] == nil, source != "Imported" else { return }
-            if let amount = await Catalog.lyricOffset(for: track, lyrics: lyrics), !Task.isCancelled,
+        .task(id: CaptionRequest(recording: player.recordingID, text: lyrics?.raw)) {
+            guard let lyrics, let recording = player.recordingID, let key = captionKey,
+                  library.data.lyricOffsets?[track.id] == nil, library.data.lyricCaptionOffsets?[key] == nil,
+                  source != "Imported" else { return }
+            if let amount = await Catalog.lyricOffset(for: recording, lyrics: lyrics), !Task.isCancelled,
                library.data.lyrics[track.id] == lyrics.raw, library.data.lyricOffsets?[track.id] == nil {
-                saveOffset(amount)
+                library.change {
+                    var offsets = $0.lyricCaptionOffsets ?? [:]
+                    offsets[key] = amount
+                    $0.lyricCaptionOffsets = offsets
+                }
             }
         }
         .sheet(isPresented: $timingSheet) { timingControls }
@@ -83,7 +102,12 @@ struct LyricsView: View {
             }
             Spacer()
             Menu {
-                if source != "Imported" { Button("Find lyrics again") { loadAttempt += 1 } }
+                if source != "Imported" {
+                    Button(source == nil ? "Find lyrics again" : "Try another lyrics source") {
+                        skippedSource = source
+                        loadAttempt += 1
+                    }
+                }
                 Button("Import lyrics") { pickFile = true }
                 if let lyrics, lyrics.timingQuality > 0 {
                     Picker("Lyrics motion", selection: $motionStyle) {
@@ -137,11 +161,15 @@ struct LyricsView: View {
             HStack {
                 Button("Reset") { setTiming(0) }
                 Spacer()
-                if track.source == .youtube {
+                if player.recordingID != nil {
                     Button(aligning ? "Matching captions…" : "Sync to video captions") {
                         Task { await syncTiming() }
                     }.disabled(aligning)
                 }
+            }
+            Button("Match a line as it starts") {
+                matchingLine = true
+                timingSheet = false
             }
             if let timingMessage { Text(timingMessage).font(MochyUI.font(13)).foregroundStyle(MochyUI.secondary) }
         }
@@ -227,7 +255,18 @@ struct LyricsView: View {
         let frame: Alignment = line.background ? .center : right ? .trailing : .leading
         return Button {
             recenter?.cancel()
-            player.seek(max(0, line.seconds - offset))
+            if matchingLine {
+                let time = player.engine.currentTime().seconds
+                let shift = line.seconds - (time.isFinite ? time : player.position)
+                if abs(shift) <= 30 {
+                    saveOffset(shift)
+                    matchingLine = false
+                } else {
+                    failure = "Choose a line within 30 seconds of the current playback position."
+                }
+            } else {
+                player.seek(max(0, line.seconds - offset))
+            }
             manualScroll = false
         } label: {
             Group {
@@ -347,9 +386,14 @@ struct LyricsView: View {
         }
         busy = true
         defer { busy = false }
-        if let result = await Catalog.lyrics(for: track), !Task.isCancelled,
+        if let result = await Catalog.lyrics(for: track, excluding: refresh ? skippedSource : nil), !Task.isCancelled,
            library.data.lyrics[track.id] == cached {
+            if refresh && result.source != source {
+                library.change { $0.lyricOffsets?[track.id] = nil }
+            }
             store(result.text, from: result.source, attribution: result.attribution)
+        } else if refresh && !Task.isCancelled {
+            failure = "No other lyrics source returned a match for this recording."
         }
     }
 
@@ -374,16 +418,21 @@ struct LyricsView: View {
     }
 
     private func syncTiming() async {
-        guard let lyrics, !aligning else { return }
+        guard let lyrics, let recording = player.recordingID, !aligning else { return }
         aligning = true
         defer { aligning = false }
-        if let corrected = await Catalog.lyricOffset(for: track, lyrics: lyrics),
-           library.data.lyrics[track.id] == lyrics.raw {
+        if let corrected = await Catalog.lyricOffset(for: recording, lyrics: lyrics),
+           library.data.lyrics[track.id] == lyrics.raw, player.recordingID == recording {
             setTiming(corrected)
             timingMessage = "Matched to this recording’s captions."
         } else {
             timingMessage = "No matching timed captions were available."
         }
+    }
+
+    private struct CaptionRequest: Equatable {
+        let recording: String?
+        let text: String?
     }
 }
 
@@ -397,7 +446,8 @@ struct MiniLyricsTicker: View {
     @State private var searched = false
 
     var body: some View {
-        let time = player.position + (library.data.lyricOffsets?[track.id] ?? 0)
+        let auto = player.recordingID.flatMap { library.data.lyricCaptionOffsets?[track.id + "|" + $0] }
+        let time = player.position + (library.data.lyricOffsets?[track.id] ?? auto ?? 0)
         let line = activeLine(at: time)
         ZStack(alignment: .leading) {
             if let line {

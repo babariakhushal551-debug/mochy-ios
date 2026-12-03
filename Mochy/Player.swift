@@ -10,6 +10,7 @@ final class Player: ObservableObject {
     @Published private(set) var index: Int?
     @Published private(set) var position: Double = 0
     @Published private(set) var duration: Double = 0
+    @Published private(set) var recordingID: String?
     @Published private(set) var playing = false
     @Published private(set) var loading = false
     @Published private(set) var sleepUntil: Date?
@@ -50,6 +51,7 @@ final class Player: ObservableObject {
     private var timeObserver: Any?
     private var playbackEnd: Double?
     private var handledEnd = false
+    private var pendingSeek: UUID?
     private var notices: [NSObjectProtocol] = []
     private var wantsPlay = false
     private var didLogTrack = false
@@ -260,8 +262,18 @@ final class Player: ObservableObject {
     func seek(_ seconds: Double) {
         guard seconds.isFinite, track != nil else { return }
         position = min(max(0, seconds), duration > 0 ? duration : max(0, seconds))
-        engine.seek(to: CMTime(seconds: position, preferredTimescale: 600),
-                    toleranceBefore: .zero, toleranceAfter: .zero)
+        if let item = engine.currentItem {
+            let operation = UUID()
+            pendingSeek = operation
+            let target = CMTime(seconds: position, preferredTimescale: 600)
+            engine.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] completed in
+                Task { @MainActor in
+                    guard let self, self.pendingSeek == operation, self.engine.currentItem === item else { return }
+                    self.pendingSeek = nil
+                    if completed { self.clock(self.engine.currentTime()) }
+                }
+            }
+        }
         updateNowPlaying()
         checkpoint()
     }
@@ -311,6 +323,8 @@ final class Player: ObservableObject {
         itemDuration = nil
         playbackEnd = nil
         handledEnd = false
+        pendingSeek = nil
+        recordingID = nil
         engine.pause()
         engine.replaceCurrentItem(with: nil)
         wantsPlay = autoPlay
@@ -350,6 +364,7 @@ final class Player: ObservableObject {
                 guard token == generation, !Task.isCancelled else { return }
                 let url = media.url
                 currentSource = url
+                recordingID = media.recordingID
                 let local = url.isFileURL
                 let asset = AVURLAsset(url: url, options: local ? [AVURLAssetPreferPreciseDurationAndTimingKey: true] : nil)
                 let item = AVPlayerItem(asset: asset)
@@ -414,6 +429,8 @@ final class Player: ObservableObject {
         itemDuration = nil
         playbackEnd = nil
         handledEnd = false
+        pendingSeek = nil
+        recordingID = nil
         engine.replaceCurrentItem(with: nil)
         loading = true
         resolve(track, token: generation)
@@ -463,7 +480,8 @@ final class Player: ObservableObject {
     }
 
     private func clock(_ time: CMTime) {
-        guard let item = engine.currentItem, item.status == .readyToPlay, time.seconds.isFinite, !handledEnd else { return }
+        guard let item = engine.currentItem, item.status == .readyToPlay, time.seconds.isFinite,
+              !handledEnd, pendingSeek == nil else { return }
         let played = playbackEnd.map { min($0, time.seconds) } ?? time.seconds
         let delta = played - position
         if playing && delta > 0 && delta <= 1.6 {
@@ -485,7 +503,7 @@ final class Player: ObservableObject {
     }
 
     private func finishItem(_ item: AVPlayerItem) {
-        guard engine.currentItem === item, wantsPlay, !handledEnd else { return }
+        guard engine.currentItem === item, wantsPlay, !handledEnd, pendingSeek == nil else { return }
         handledEnd = true
         startupWatch?.cancel()
         engine.pause()

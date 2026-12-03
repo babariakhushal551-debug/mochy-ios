@@ -20,6 +20,7 @@ enum Source: String, Codable, CaseIterable, Identifiable {
 struct PlayableMedia: Sendable {
     let url: URL
     var duration: Double? = nil
+    var recordingID: String? = nil
 }
 
 enum PlaybackDuration {
@@ -199,6 +200,7 @@ struct LibraryData: Codable {
     var lyrics: [String: String] = [:]
     var lyricSources: [String: String]? = nil
     var lyricOffsets: [String: Double]? = nil
+    var lyricCaptionOffsets: [String: Double]? = nil
     var lyricAttributions: [String: Catalog.LyricAttribution]? = nil
     var downloads: [String: String] = [:]
     var queue: [String] = []
