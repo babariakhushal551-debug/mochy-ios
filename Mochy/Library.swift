@@ -62,6 +62,7 @@ final class Library: ObservableObject {
             if $0.lyrics[trackID] != text {
                 $0.lyricCaptionOffsets = $0.lyricCaptionOffsets?.filter { !$0.key.hasPrefix(trackID + "|") }
                 $0.lyricCaptionMaps = $0.lyricCaptionMaps?.filter { !$0.key.hasPrefix(trackID + "|") }
+                $0.lyricCaptionTranslations = $0.lyricCaptionTranslations?.filter { !$0.key.hasPrefix(trackID + "|") }
             }
             $0.lyrics[trackID] = text
             var sources = $0.lyricSources ?? [:]

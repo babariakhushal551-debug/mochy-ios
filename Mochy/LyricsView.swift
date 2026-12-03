@@ -7,6 +7,7 @@ struct LyricsView: View {
     @EnvironmentObject private var player: Player
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("lyricMotionStyle") private var motionStyle = LyricMotionStyle.rise
+    @AppStorage("translatedVideoLyrics") private var showTranslation = false
     let track: Track
     @State private var lyrics: Lyrics?
     @State private var source: String?
@@ -24,9 +25,20 @@ struct LyricsView: View {
     @State private var matchingLine = false
     @State private var skippedSource: String?
     @State private var retimed: Lyrics?
+    @State private var translationUnavailable = false
 
     private var captionKey: String? { player.recordingID.map { track.id + "|" + $0 } }
     private var captionMap: SongVideoMap? { captionKey.flatMap { library.data.lyricCaptionMaps?[$0] } }
+    private var translationLanguage: String {
+        Locale.current.language.languageCode?.identifier == "zh" ?
+            (Locale.current.language.script?.identifier == "Hant" ? "zh-TW" : "zh-CN") :
+            Locale.current.language.languageCode?.identifier ?? "en"
+    }
+    private var translationKey: String? { captionKey.map { $0 + "|" + translationLanguage } }
+    private var translated: [String?]? {
+        guard showTranslation else { return nil }
+        return translationKey.flatMap { library.data.lyricCaptionTranslations?[$0] }
+    }
     private var offset: Double {
         if timingSheet { return timingDraft }
         return library.data.lyricOffsets?[track.id] ??
@@ -71,6 +83,22 @@ struct LyricsView: View {
         .onChange(of: RetimingInput(raw: lyrics?.raw, map: captionMap), initial: true) { _, value in
             retimed = value.map.flatMap { map in lyrics?.retimed(using: map) }
         }
+        .task(id: CaptionRequest(recording: showTranslation ? translationKey : nil, text: lyrics?.raw)) {
+            translationUnavailable = false
+            guard showTranslation, let lyrics, let recording = player.recordingID, let key = translationKey,
+                  library.data.lyricCaptionTranslations?[key] == nil else { return }
+            if let lines = await Catalog.lyricTranslation(for: recording, language: translationLanguage,
+                                                         lyrics: lyrics, map: captionMap), !Task.isCancelled,
+               library.data.lyrics[track.id] == lyrics.raw {
+                library.change {
+                    var cached = $0.lyricCaptionTranslations ?? [:]
+                    cached[key] = lines
+                    $0.lyricCaptionTranslations = cached
+                }
+            } else if !Task.isCancelled {
+                translationUnavailable = true
+            }
+        }
         .sheet(isPresented: $timingSheet) { timingControls }
         .onDisappear { recenter?.cancel() }
         .fileImporter(isPresented: $pickFile, allowedContentTypes: [.plainText, UTType(filenameExtension: "lrc") ?? .data]) { result in
@@ -102,6 +130,9 @@ struct LyricsView: View {
             } else if let source {
                 Text(source).font(MochyUI.font(12)).foregroundStyle(MochyUI.secondary)
             }
+            if showTranslation && translationUnavailable {
+                Text("No uploaded translation").font(MochyUI.font(11)).foregroundStyle(MochyUI.secondary)
+            }
             Spacer()
             Menu {
                 if source != "Imported" {
@@ -112,6 +143,9 @@ struct LyricsView: View {
                 }
                 Button("Import lyrics") { pickFile = true }
                 if let lyrics, lyrics.timingQuality > 0 {
+                    if player.recordingID != nil {
+                        Toggle("Translated video captions", isOn: $showTranslation)
+                    }
                     Picker("Lyrics motion", selection: $motionStyle) {
                         ForEach(LyricMotionStyle.allCases, id: \.self) { style in
                             Text(style.rawValue).tag(style)
@@ -255,6 +289,7 @@ struct LyricsView: View {
         let opacity = manualScroll || active ? 1.0 : distance == 1 ? 0.64 : distance < 0 ? 0.40 : 0.47
         let blur = manualScroll || active || reduceMotion ? 0 : abs(distance) <= 1 ? 0.65 : 1.6
         let frame: Alignment = line.background ? .center : right ? .trailing : .leading
+        let translation = translated.flatMap { $0.indices.contains(line.id) ? $0[line.id] : nil }
         return Button {
             recenter?.cancel()
             if matchingLine {
@@ -271,19 +306,22 @@ struct LyricsView: View {
             }
             manualScroll = false
         } label: {
-            Group {
-                if active && !line.words.isEmpty {
-                    TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !player.playing || reduceMotion)) { _ in
-                        let clock = player.playing && !reduceMotion ? player.engine.currentTime().seconds + offset : lyricTime
-                        highlighted(line, at: clock.isFinite ? clock : lyricTime)
-                            .shadow(color: .white.opacity(motionStyle.glows && !reduceMotion ? 0.22 : 0), radius: 5)
+            VStack(alignment: line.background ? .center : right ? .trailing : .leading, spacing: 5) {
+                Group {
+                    if active && !line.words.isEmpty {
+                        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !player.playing || reduceMotion)) { _ in
+                            let clock = player.playing && !reduceMotion ? player.engine.currentTime().seconds + offset : lyricTime
+                            highlighted(line, at: clock.isFinite ? clock : lyricTime)
+                                .shadow(color: .white.opacity(motionStyle.glows && !reduceMotion ? 0.22 : 0), radius: 5)
+                        }
+                    } else {
+                        Text(line.text).foregroundStyle(.white)
                     }
-                } else {
-                    Text(line.text).foregroundStyle(.white)
+                }.font(MochyUI.font(line.background ? 21 : 31, .bold, relative: .title2)).tracking(-0.75)
+                if let translation {
+                    Text(translation).font(MochyUI.font(15)).foregroundStyle(.white.opacity(0.76))
                 }
             }
-            .font(MochyUI.font(line.background ? 21 : 31, .bold, relative: .title2))
-            .tracking(-0.75)
             .multilineTextAlignment(line.background ? .center : right ? .trailing : .leading)
             .frame(maxWidth: .infinity, alignment: frame)
             .padding(.vertical, 14)
@@ -295,7 +333,7 @@ struct LyricsView: View {
         .buttonStyle(.plain)
         .animation(reduceMotion ? nil : rowMotion.delay(motionStyle.rises && distance > 0 ? 0.055 * Double(min(distance, 5)) : 0), value: index)
         .animation(reduceMotion ? nil : rowMotion, value: manualScroll)
-        .accessibilityLabel(line.text)
+        .accessibilityLabel(translation.map { line.text + ", " + $0 } ?? line.text)
         .accessibilityAddTraits(active ? .isSelected : [])
     }
 

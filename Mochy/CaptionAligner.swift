@@ -66,6 +66,37 @@ enum CaptionAligner {
         return Alignment(map: SongVideoMap(runs: runs), matchedLines: anchors.count)
     }
 
+    // Android assigns each translated cue to the sung line with the longest overlap.
+    static func assignCues(lyrics: Lyrics, map: SongVideoMap, cues: [Cue]) -> [String?] {
+        var next: Int?
+        var windows = [(start: Int, end: Int)?](repeating: nil, count: lyrics.lines.count)
+        for index in lyrics.lines.indices.reversed() {
+            let line = lyrics.lines[index]
+            guard !line.background else { continue }
+            let start = Int(min(86_400, max(0, line.seconds)) * 1_000)
+            if !line.text.isEmpty {
+                let end = next ?? line.words.last?.end.map { Int(min(86_400, max(0, $0)) * 1_000) } ?? (start + 6_000)
+                windows[index] = (map.videoMs(at: start), map.videoMs(at: max(start + 1, end)))
+            }
+            next = start
+        }
+        var assigned = [String?](repeating: nil, count: windows.count)
+        for cue in cues.prefix(5_000) {
+            var bestLine: Int?
+            var bestOverlap = 0
+            for (index, item) in windows.enumerated() {
+                guard let item else { continue }
+                let overlap = min(cue.endMs, item.end) - max(cue.startMs, item.start)
+                if overlap > bestOverlap { bestOverlap = overlap; bestLine = index }
+            }
+            let length = max(1, cue.endMs - cue.startMs)
+            guard let bestLine, bestOverlap >= 400 || bestOverlap * 3 >= length else { continue }
+            if let previous = assigned[bestLine] { assigned[bestLine] = previous + " " + cue.text }
+            else { assigned[bestLine] = cue.text }
+        }
+        return assigned
+    }
+
     private static func normalized(_ text: String) -> [UInt32] {
         text.precomposedStringWithCompatibilityMapping.lowercased().unicodeScalars.compactMap { value in
             guard CharacterSet.alphanumerics.contains(value) else { return nil }

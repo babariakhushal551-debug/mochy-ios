@@ -99,6 +99,12 @@ let shiftedWords = enhanced.retimed(using: SongVideoMap(runs: [
 ]))
 verify(shiftedWords.lines[0].seconds == 13.5 && shiftedWords.lines[0].words[1].end == 14.5 &&
        shiftedWords.lines.map(\.text) == enhanced.lines.map(\.text), "retime both captions and their word highlights")
+let labels = verse.enumerated().map { index, _ in
+    let start = (index + 2) * 5_000
+    return CaptionAligner.Cue(startMs: start, endMs: start + 3_500, text: "Translation \(index)")
+}
+verify(captionMatch.map { CaptionAligner.assignCues(lyrics: lateLyrics, map: $0.map, cues: labels) } ==
+       labels.map { Optional($0.text) }, "assign each uploaded translation to its timed lyric row")
 verify(lateLyrics.highlightedIndex(at: 18.25) == 0 && lateLyrics.highlightedIndex(at: 100) == nil,
        "use Android's 300 millisecond lead and clear the last line during the outro")
 verify(youtubeID("https://youtu.be/dQw4w9WgXcQ?si=x") == "dQw4w9WgXcQ", "read YouTube short links")

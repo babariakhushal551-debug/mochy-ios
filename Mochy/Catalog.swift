@@ -1,6 +1,7 @@
 // Native adaptations of Mochy's InnerTube, Monochrome, JioSaavn and LRCLIB integrations.
 import CommonCrypto
 import Foundation
+import NaturalLanguage
 
 enum MusicError: LocalizedError {
     case badResponse(Int)
@@ -687,27 +688,70 @@ enum Catalog {
 
     static func lyricTimingMap(for id: String, lyrics: Lyrics) async -> SongVideoMap? {
         guard youtubeID(id) == id, lyrics.timingQuality > 0, lyrics.lines.count >= 4 else { return nil }
+        return await captionAlignment(lyrics, tracks: captionTracks(id))?.map
+    }
+
+    static func lyricTranslation(for id: String, language: String, lyrics: Lyrics, map: SongVideoMap?) async -> [String?]? {
+        guard youtubeID(id) == id, lyrics.timingQuality > 0 else { return nil }
+        let text = lyrics.lines.prefix(24).map(\.text).joined(separator: " ")
+        if let detected = NLLanguageRecognizer.dominantLanguage(for: text)?.rawValue,
+           sameCaptionLanguage(detected, language) { return nil }
+        let tracks = await captionTracks(id)
+        guard let target = tracks.first(where: {
+            ($0["kind"] as? String) != "asr" && sameCaptionLanguage($0["languageCode"] as? String ?? "", language)
+        }) else { return nil }
+        let original = tracks.filter { !sameCaptionLanguage($0["languageCode"] as? String ?? "", language) }
+        let timing: SongVideoMap
+        if let map { timing = map }
+        else if let alignment = await captionAlignment(lyrics, tracks: original) { timing = alignment.map }
+        else { return nil }
+        guard let cues = await captionCues(target) else { return nil }
+        let translated = CaptionAligner.assignCues(lyrics: lyrics, map: timing, cues: cues)
+        let wanted = lyrics.lines.filter { !$0.background && !$0.text.isEmpty }.count
+        return translated.compactMap { $0 }.count * 2 >= wanted ? translated : nil
+    }
+
+    private static func sameCaptionLanguage(_ lhs: String, _ rhs: String) -> Bool {
+        let code = lhs.lowercased()
+        switch rhs.lowercased() {
+        case "zh-cn", "zh-hans": return ["zh", "zh-hans", "zh-cn", "zh-sg"].contains(code)
+        case "zh-tw", "zh-hant": return ["zh-hant", "zh-tw", "zh-hk"].contains(code)
+        default:
+            let aliases = ["iw": "he", "jw": "jv", "tl": "fil"]
+            let left = code.components(separatedBy: "-")[0]
+            let right = rhs.lowercased().components(separatedBy: "-")[0]
+            return (aliases[left] ?? left) == (aliases[right] ?? right)
+        }
+    }
+
+    private static func captionTracks(_ id: String) async -> [[String: Any]] {
         guard let response = try? await innerTube(youtube, endpoint: "player", client: "IOS", version: "21.03.1", id: "5",
             agent: "com.google.ios.youtube/21.03.1 (iPhone16,2; U; CPU iOS 18_2 like Mac OS X;)",
-            body: ["videoId": id]) else { return nil }
+            body: ["videoId": id]) else { return [] }
         let captions = (response["captions"] as? [String: Any])?["playerCaptionsTracklistRenderer"] as? [String: Any]
-        let tracks = captions?["captionTracks"] as? [[String: Any]] ?? []
+        return captions?["captionTracks"] as? [[String: Any]] ?? []
+    }
+
+    private static func captionAlignment(_ lyrics: Lyrics, tracks: [[String: Any]]) async -> CaptionAligner.Alignment? {
         let ranked = tracks.filter { ($0["kind"] as? String) == "asr" } + tracks.filter { ($0["kind"] as? String) != "asr" }
         var best: CaptionAligner.Alignment?
         for entry in ranked.prefix(3) {
             guard !Task.isCancelled else { break }
-            guard let raw = entry["baseUrl"] as? String, let url = secureURL(URL(string: raw)),
-                  let host = url.host, host == "www.youtube.com" || host == "youtube.com" || host == "m.youtube.com",
-                  url.path == "/api/timedtext",
-                  var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { continue }
-            parts.queryItems = (parts.queryItems ?? []).filter { $0.name != "fmt" } + [.init(name: "fmt", value: "json3")]
-            guard let endpoint = parts.url, let data = try? await lyricData(endpoint),
-                  let body = try? JSONDecoder().decode(TimedCaptionResponse.self, from: data),
-                  let alignment = CaptionAligner.align(lyrics: lyrics, cues: body.cues) else { continue }
-            if (entry["kind"] as? String) == "asr" { return alignment.map }
+            guard let cues = await captionCues(entry), let alignment = CaptionAligner.align(lyrics: lyrics, cues: cues) else { continue }
+            if (entry["kind"] as? String) == "asr" { return alignment }
             if alignment.matchedLines > (best?.matchedLines ?? 0) { best = alignment }
         }
-        return best?.map
+        return best
+    }
+
+    private static func captionCues(_ entry: [String: Any]) async -> [CaptionAligner.Cue]? {
+        guard let raw = entry["baseUrl"] as? String, let url = secureURL(URL(string: raw)),
+              let host = url.host, host == "www.youtube.com" || host == "youtube.com" || host == "m.youtube.com",
+              url.path == "/api/timedtext", var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        parts.queryItems = (parts.queryItems ?? []).filter { $0.name != "fmt" } + [.init(name: "fmt", value: "json3")]
+        guard let endpoint = parts.url, let data = try? await lyricData(endpoint),
+              let body = try? JSONDecoder().decode(TimedCaptionResponse.self, from: data) else { return nil }
+        return body.cues
     }
 
     private struct TimedCaptionResponse: Decodable {
