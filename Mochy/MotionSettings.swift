@@ -56,10 +56,6 @@ struct AnimationSettingsSection: View {
 
     private let card = Color(red: 28 / 255, green: 28 / 255, blue: 30 / 255)
 
-    private var rate: Binding<Double> {
-        Binding(get: { motion.rate }, set: { storedRate = $0 })
-    }
-
     var body: some View {
         VStack(spacing: 11) {
             VStack(alignment: .leading, spacing: 6) {
@@ -115,13 +111,8 @@ struct AnimationSettingsSection: View {
                         .monospacedDigit()
                         .accessibilityIdentifier("app-animation-rate-value")
                 }
-                Slider(value: rate, in: 0.5...2, step: 0.25) {
-                    Text("Animation speed")
-                }
-                .tint(.white)
-                .accessibilityValue(motion.label)
-                .accessibilityIdentifier("app-animation-speed")
-                .sensoryFeedback(.selection, trigger: motion.rate)
+                AnimationSpeedSlider(label: motion.label, rate: motion.rate, enabled: enabled) { storedRate = $0 }
+                    .sensoryFeedback(.selection, trigger: motion.rate)
                 HStack {
                     Text("slower")
                     Spacer()
@@ -138,6 +129,51 @@ struct AnimationSettingsSection: View {
             .background(card, in: RoundedRectangle(cornerRadius: 20))
             .opacity(enabled ? 1 : 0.45)
         }
+    }
+}
+
+private struct AnimationSpeedSlider: View {
+    let label: String
+    let rate: Double
+    let enabled: Bool
+    let selectRate: (Double) -> Void
+
+    private var index: Int { MochyMotion.rates.firstIndex(of: rate) ?? 2 }
+    private var lastIndex: Int { MochyMotion.rates.count - 1 }
+
+    var body: some View {
+        GeometryReader { track in
+            let width = track.size.width
+            let fraction = CGFloat(index) / CGFloat(lastIndex)
+            ZStack(alignment: .leading) {
+                Capsule().fill(.white.opacity(0.2)).frame(height: 3)
+                Capsule().fill(.white).frame(width: max(3, width * fraction), height: 3)
+            }
+            .frame(height: track.size.height)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0).onChanged { drag in
+                let fraction = min(1, max(0, drag.location.x / max(1, width)))
+                select(Int((fraction * CGFloat(lastIndex)).rounded()))
+            }, including: enabled ? .gesture : .none)
+        }
+        .frame(height: 28)
+        .accessibilityElement()
+        .accessibilityLabel("Animation speed")
+        .accessibilityValue(label)
+        .accessibilityIdentifier("app-animation-speed")
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: select(index + 1)
+            case .decrement: select(index - 1)
+            @unknown default: break
+            }
+        }
+    }
+
+    private func select(_ step: Int) {
+        guard enabled else { return }
+        let newRate = MochyMotion.rates[min(lastIndex, max(0, step))]
+        if newRate != rate { selectRate(newRate) }
     }
 }
 

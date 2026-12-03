@@ -62,22 +62,25 @@ final class MochyUITests: XCTestCase {
         openCustomisation(app)
 
         let toggle = app.switches["app-animation-toggle"]
-        let slider = app.sliders["app-animation-speed"]
+        let slider = app.descendants(matching: .any)["app-animation-speed"].firstMatch
         let value = app.staticTexts["app-animation-value"]
         let rate = app.staticTexts["app-animation-rate-value"]
         XCTAssertTrue(toggle.waitForExistence(timeout: 10))
         if toggle.value as? String == "0" { toggle.tap() }
-        XCTAssertTrue(slider.isEnabled)
-        slider.adjust(toNormalizedSliderPosition: 0)
+        XCTAssertTrue(slider.waitForExistence(timeout: 10))
+        let slow = slider.coordinate(withNormalizedOffset: CGVector(dx: 0.025, dy: 0.5))
+        let fast = slider.coordinate(withNormalizedOffset: CGVector(dx: 0.975, dy: 0.5))
+        slow.tap()
         XCTAssertEqual(rate.label, "0.5x")
-        slider.adjust(toNormalizedSliderPosition: 1)
+        slow.press(forDuration: 0.1, thenDragTo: fast)
         XCTAssertEqual(rate.label, "2x")
         XCTAssertEqual(value.label, "2x")
         capture("Mochy Animation Settings", app)
 
         toggle.tap()
         XCTAssertEqual(value.label, "Off")
-        XCTAssertFalse(slider.isEnabled)
+        slow.tap()
+        XCTAssertEqual(rate.label, "2x")
 
         app.terminate()
         app.launch()
@@ -85,11 +88,11 @@ final class MochyUITests: XCTestCase {
         XCTAssertTrue(value.waitForExistence(timeout: 10))
         XCTAssertEqual(value.label, "Off")
         XCTAssertEqual(rate.label, "2x")
-        XCTAssertFalse(slider.isEnabled)
+        slow.tap()
+        XCTAssertEqual(rate.label, "2x")
 
         toggle.tap()
-        XCTAssertTrue(slider.isEnabled)
-        slider.adjust(toNormalizedSliderPosition: 1.0 / 3.0)
+        slider.coordinate(withNormalizedOffset: CGVector(dx: 1.0 / 3.0, dy: 0.5)).tap()
         XCTAssertEqual(value.label, "1x")
     }
 
