@@ -53,6 +53,23 @@ final class MochyUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Edit profile"].exists)
         app.buttons["Back to Mochy"].tap()
         XCTAssertTrue(app.staticTexts["Version & about app"].waitForExistence(timeout: 8))
+
+        openCustomisation(app)
+        findCustomisation("playlist styles", in: app)
+        let minimal = app.buttons["playlist-style-minimal"]
+        XCTAssertTrue(minimal.waitForExistence(timeout: 10))
+        if !minimal.isHittable { app.buttons["playlist-style-classic"].swipeLeft() }
+        minimal.tap()
+        app.buttons["tab-library"].tap()
+        let header = app.descendants(matching: .any)["playlist-header-minimal"].firstMatch
+        if !header.waitForExistence(timeout: 4) { app.staticTexts[playlistName].tap() }
+        XCTAssertTrue(header.waitForExistence(timeout: 10))
+
+        openCustomisation(app)
+        findCustomisation("playlist styles", in: app)
+        let flow = app.buttons["playlist-style-flow"]
+        if !flow.isHittable { app.buttons["playlist-style-classic"].swipeRight() }
+        flow.tap()
     }
 
     @MainActor
@@ -60,6 +77,7 @@ final class MochyUITests: XCTestCase {
         let app = XCUIApplication()
         app.launch()
         openCustomisation(app)
+        findCustomisation("animation speed", in: app)
 
         let toggle = app.switches["app-animation-toggle"]
         let slider = app.descendants(matching: .any)["app-animation-speed"].firstMatch
@@ -85,6 +103,7 @@ final class MochyUITests: XCTestCase {
         app.terminate()
         app.launch()
         openCustomisation(app)
+        findCustomisation("animation speed", in: app)
         XCTAssertTrue(value.waitForExistence(timeout: 10))
         XCTAssertEqual(value.label, "Off")
         XCTAssertEqual(rate.label, "2x")
@@ -101,6 +120,7 @@ final class MochyUITests: XCTestCase {
         let profile = app.buttons["tab-profile"]
         XCTAssertTrue(profile.waitForExistence(timeout: 20))
         profile.tap()
+        if app.textFields["customisation-search"].exists { return }
         let settings = app.buttons["profile-settings"]
         if !settings.isHittable { app.swipeUp() }
         XCTAssertTrue(settings.waitForExistence(timeout: 10))
@@ -108,6 +128,39 @@ final class MochyUITests: XCTestCase {
         let customisation = app.buttons["settings-customisation"]
         XCTAssertTrue(customisation.waitForExistence(timeout: 10))
         customisation.tap()
+    }
+
+    @MainActor
+    private func findCustomisation(_ query: String, in app: XCUIApplication) {
+        let search = app.textFields["customisation-search"]
+        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        if app.buttons["Clear search"].exists { app.buttons["Clear search"].tap() }
+        search.tap()
+        search.typeText(query + "\n")
+    }
+
+    @MainActor
+    func testCoverRoundingAndLyricsCustomisations() {
+        let app = XCUIApplication()
+        app.launch()
+        openCustomisation(app)
+        findCustomisation("cover rounding", in: app)
+        let value = app.staticTexts["cover-rounding-value"]
+        let slider = app.descendants(matching: .any)["cover-rounding-slider"].firstMatch
+        XCTAssertTrue(slider.waitForExistence(timeout: 10))
+        slider.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)).tap()
+        XCTAssertNotEqual(value.label, "25px")
+        app.buttons["Reset cover rounding"].tap()
+        XCTAssertEqual(value.label, "25px")
+        capture("Mochy Cover Rounding", app)
+
+        findCustomisation("lyrics animation", in: app)
+        let wave = app.buttons["lyrics-style-Style 2"]
+        XCTAssertTrue(wave.waitForExistence(timeout: 10))
+        wave.tap()
+        XCTAssertTrue(wave.isSelected)
+        capture("Mochy Lyrics Customisation", app)
+        app.buttons["lyrics-style-Style 1"].tap()
     }
 
     @MainActor

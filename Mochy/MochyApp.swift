@@ -252,6 +252,7 @@ struct TextDocument: FileDocument {
 
 struct Cover: View {
     @EnvironmentObject private var library: Library
+    @AppStorage(CoverRounding.key) private var rounding = CoverRounding.standard
     let track: Track
     let size: CGFloat
     var width: CGFloat? = nil
@@ -266,7 +267,7 @@ struct Cover: View {
             } else { fallback }
         }
         .frame(width: width ?? size, height: size)
-        .clipShape(RoundedRectangle(cornerRadius: size > 80 ? 22 : 8))
+        .clipShape(RoundedRectangle(cornerRadius: CoverRounding.radius(rounding, scale: size > 80 ? 1 : 0.56, cap: size > 80 ? 45 : 20)))
         .accessibilityHidden(true)
     }
 

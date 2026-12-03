@@ -7,8 +7,9 @@ struct LyricsView: View {
     @EnvironmentObject private var player: Player
     @Environment(\.mochyMotion) private var motion
     private var reduceMotion: Bool { !motion.enabled }
-    @AppStorage("lyricMotionStyle") private var motionStyle = LyricMotionStyle.rise
-    @AppStorage("translatedVideoLyrics") private var showTranslation = false
+    @AppStorage(LyricMotionStyle.key) private var motionStyle = LyricMotionStyle.rise
+    @AppStorage(LyricMotionStyle.translationKey) private var showTranslation = false
+    @AppStorage(CustomisationPreference.elementBlur) private var elementBlur = true
     let track: Track
     @State private var lyrics: Lyrics?
     @State private var source: String?
@@ -288,7 +289,7 @@ struct LyricsView: View {
         let distance = line.id - (index ?? -1)
         let active = !interlude && distance == 0
         let opacity = manualScroll || active ? 1.0 : distance == 1 ? 0.64 : distance < 0 ? 0.40 : 0.47
-        let blur = manualScroll || active || reduceMotion ? 0 : abs(distance) <= 1 ? 0.65 : 1.6
+        let blur = manualScroll || active || reduceMotion || !elementBlur ? 0 : abs(distance) <= 1 ? 0.65 : 1.6
         let frame: Alignment = line.background ? .center : right ? .trailing : .leading
         let translation = translated.flatMap { $0.indices.contains(line.id) ? $0[line.id] : nil }
         return Button {
@@ -312,8 +313,8 @@ struct LyricsView: View {
                     if active && !line.words.isEmpty {
                         TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !player.playing)) { _ in
                             let clock = player.playing ? player.engine.currentTime().seconds + offset : lyricTime
-                            highlighted(line, at: clock.isFinite ? clock : lyricTime)
-                                .shadow(color: .white.opacity(motionStyle.glows && !reduceMotion ? 0.22 : 0), radius: 5)
+                            motionStyle.highlighted(line, at: clock.isFinite ? clock : lyricTime, reduced: reduceMotion)
+                                .shadow(color: .white.opacity(motionStyle.glows && elementBlur && !reduceMotion ? 0.22 : 0), radius: 5)
                         }
                     } else {
                         Text(line.text).foregroundStyle(.white)
@@ -336,32 +337,6 @@ struct LyricsView: View {
         .animation(motion.animate(rowMotion), value: manualScroll)
         .accessibilityLabel(translation.map { line.text + ", " + $0 } ?? line.text)
         .accessibilityAddTraits(active ? .isSelected : [])
-    }
-
-    private func highlighted(_ line: LyricLine, at time: Double) -> Text {
-        let fullText = line.words.map(\.text).joined()
-        let leading = line.text.hasSuffix(fullText) ? String(line.text.dropLast(fullText.count)) : ""
-        var styled = Text(leading)
-        for word in line.words {
-            let span = max(0.09, (word.end ?? word.start + 0.65) - word.start)
-            let progress = min(1, max(0, (time - word.start) / span))
-            if motionStyle.rises || reduceMotion {
-                let rise = reduceMotion ? 0 : 3 * sin(progress * Double.pi * 0.72)
-                styled = styled + Text(word.text)
-                    .foregroundColor(Color.white.opacity(0.37 + progress * 0.63))
-                    .baselineOffset(CGFloat(rise))
-            } else {
-                let width = Double(max(1, word.text.count))
-                for (index, letter) in word.text.enumerated() {
-                    let sweep = min(1, max(0, progress * width - Double(index)))
-                    let wave = motionStyle.glows ? 2 * sin(sweep * Double.pi) : 0
-                    styled = styled + Text(String(letter))
-                        .foregroundColor(Color.white.opacity(0.37 + sweep * 0.63))
-                        .baselineOffset(CGFloat(wave))
-                }
-            }
-        }
-        return styled
     }
 
     private struct Interlude {
@@ -551,7 +526,10 @@ struct MiniLyricsTicker: View {
     }
 }
 
-private enum LyricMotionStyle: String, CaseIterable {
+enum LyricMotionStyle: String, CaseIterable {
+    static let key = "lyricMotionStyle"
+    static let translationKey = "translatedVideoLyrics"
+
     case rise = "Style 1"
     case wave = "Style 2"
     case simpleRise = "Boring"
@@ -559,4 +537,30 @@ private enum LyricMotionStyle: String, CaseIterable {
 
     var rises: Bool { self == .rise || self == .simpleRise }
     var glows: Bool { self == .rise || self == .wave }
+
+    func highlighted(_ line: LyricLine, at time: Double, reduced: Bool) -> Text {
+        let fullText = line.words.map(\.text).joined()
+        let leading = line.text.hasSuffix(fullText) ? String(line.text.dropLast(fullText.count)) : ""
+        var styled = Text(leading)
+        for word in line.words {
+            let span = max(0.09, (word.end ?? word.start + 0.65) - word.start)
+            let progress = min(1, max(0, (time - word.start) / span))
+            if rises || reduced {
+                let rise = reduced ? 0 : 3 * sin(progress * Double.pi * 0.72)
+                styled = styled + Text(word.text)
+                    .foregroundColor(Color.white.opacity(0.37 + progress * 0.63))
+                    .baselineOffset(CGFloat(rise))
+            } else {
+                let width = Double(max(1, word.text.count))
+                for (index, letter) in word.text.enumerated() {
+                    let sweep = min(1, max(0, progress * width - Double(index)))
+                    let wave = glows ? 2 * sin(sweep * Double.pi) : 0
+                    styled = styled + Text(String(letter))
+                        .foregroundColor(Color.white.opacity(0.37 + sweep * 0.63))
+                        .baselineOffset(CGFloat(wave))
+                }
+            }
+        }
+        return styled
+    }
 }

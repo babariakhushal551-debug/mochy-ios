@@ -352,22 +352,28 @@ struct MochyTransportIcon: View {
 
 struct MochyDetailSurface<Actions: View, Content: View>: View {
     @Environment(\.dismiss) private var dismiss
+    @AppStorage(PlaylistAppearance.key) private var selectedAppearance = PlaylistAppearance.flow
+    @AppStorage(CoverRounding.key) private var rounding = CoverRounding.standard
     let title: String
     let detail: String
     var artwork: URL? = nil
+    var followsPlaylistAppearance = false
     @ViewBuilder var actions: () -> Actions
     @ViewBuilder var content: () -> Content
+
+    private var appearance: PlaylistAppearance { followsPlaylistAppearance ? selectedAppearance : .flow }
 
     var body: some View {
         GeometryReader { frame in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    header(height: min(460, max(260, (frame.size.height + frame.safeAreaInsets.top) * 0.56)))
+                    header(height: min(460, max(260, (frame.size.height + frame.safeAreaInsets.top) * 0.56)),
+                           width: frame.size.width)
                     content()
                 }.padding(.bottom, 14)
             }
             .scrollIndicators(.hidden)
-            .ignoresSafeArea(edges: artwork == nil ? [] : .top)
+            .ignoresSafeArea(edges: artwork != nil && appearance == .flow ? .top : [])
             .overlay(alignment: .topLeading) {
                 Button { dismiss() } label: {
                     Image(systemName: "chevron.left").font(.system(size: 16, weight: .semibold))
@@ -384,8 +390,28 @@ struct MochyDetailSurface<Actions: View, Content: View>: View {
         .toolbar(.hidden, for: .tabBar)
     }
 
-    @ViewBuilder private func header(height: CGFloat) -> some View {
-        if let artwork {
+    @ViewBuilder private func header(height: CGFloat, width: CGFloat) -> some View {
+        if let artwork, appearance == .classic {
+            VStack(spacing: 0) {
+                let size = min(width * 0.72, 340)
+                CatalogArtwork(url: artwork, artist: false, pixels: 900)
+                    .frame(width: size, height: size)
+                    .clipShape(RoundedRectangle(cornerRadius: CoverRounding.radius(rounding)))
+                    .accessibilityHidden(true)
+                    .padding(.bottom, 22)
+                titleAndActions
+            }
+            .padding(.top, 78)
+            .background(alignment: .top) {
+                CatalogArtwork(url: artwork, artist: false, pixels: 300)
+                    .frame(height: sizeForBackdrop(width)).clipped()
+                    .blur(radius: 42).opacity(0.29)
+                    .mask(LinearGradient(colors: [.white, .white, .clear], startPoint: .top, endPoint: .bottom))
+                    .allowsHitTesting(false)
+            }
+            .clipped()
+            .accessibilityIdentifier("playlist-header-classic")
+        } else if let artwork, appearance == .flow {
             GeometryReader { frame in
                 ZStack(alignment: .bottomLeading) {
                     CatalogArtwork(url: artwork, artist: false, pixels: 1200)
@@ -398,14 +424,18 @@ struct MochyDetailSurface<Actions: View, Content: View>: View {
                     titleAndActions
                 }.clipped()
             }.frame(height: height)
+                .accessibilityIdentifier("playlist-header-flow")
         } else {
-            titleAndActions.padding(.top, 60)
+            titleAndActions.padding(.top, appearance == .minimal ? 78 : 60)
+                .accessibilityIdentifier(appearance == .minimal ? "playlist-header-minimal" : "playlist-header")
         }
     }
 
+    private func sizeForBackdrop(_ width: CGFloat) -> CGFloat { min(width * 0.72, 340) + 175 }
+
     private var titleAndActions: some View {
         VStack(alignment: .leading, spacing: 7) {
-            Text(title).font(MochyUI.font(34, .bold, relative: .largeTitle)).tracking(-1.2)
+            Text(title).font(MochyUI.font(appearance == .minimal ? 32 : 34, .bold, relative: .largeTitle)).tracking(-1.2)
                 .lineLimit(2).accessibilityAddTraits(.isHeader)
             if !detail.isEmpty {
                 Text(detail).font(MochyUI.font(13)).foregroundStyle(.white.opacity(0.62)).lineLimit(2)

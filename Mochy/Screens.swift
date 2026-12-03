@@ -337,7 +337,8 @@ struct CollectionScreen: View {
     private var listContext: Bool { collection.filter == .albums || collection.filter == .playlists }
 
     var body: some View {
-        MochyDetailSurface(title: collection.title, detail: collection.detail, artwork: collection.artwork) {
+        MochyDetailSurface(title: collection.title, detail: collection.detail, artwork: collection.artwork,
+                           followsPlaylistAppearance: listContext) {
             if let first = tracks.first, collection.filter != .all {
                 HStack(spacing: 9) {
                     MochyDetailActions(play: { player.start(first, in: tracks) }, shuffle: {
@@ -699,7 +700,7 @@ struct PlaylistScreen: View {
 
     var body: some View {
         MochyDetailSurface(title: playlist?.name ?? "Playlist", detail: "\(tracks.count) songs",
-                           artwork: tracks.first?.artwork) {
+                           artwork: tracks.first?.artwork, followsPlaylistAppearance: true) {
             HStack(spacing: 9) {
                 if let first = tracks.first {
                     MochyDetailActions(play: { player.start(first, in: tracks) }, shuffle: {
@@ -810,6 +811,9 @@ struct NowPlayingScreen: View {
     @Environment(\.mochyMotion) private var motion
     private var reduceMotion: Bool { !motion.enabled }
     @AppStorage("playerStyle") private var style = "Artwork"
+    @AppStorage(CustomisationPreference.elementBlur) private var elementBlur = true
+    @AppStorage(CustomisationPreference.playerStatusBar) private var statusBarShown = false
+    @AppStorage(CustomisationPreference.swipeDownAnywhere) private var swipeDownAnywhere = false
     @State private var panel = Panel.player
     @GestureState private var artworkDrag: CGFloat = 0
     @GestureState private var pagePull: CGFloat = 0
@@ -835,7 +839,7 @@ struct NowPlayingScreen: View {
                                 queue.transition(.opacity)
                             }
                         }
-                        .transition(cardTransition && !reduceMotion ? .offset(y: 28).combined(with: .opacity) : .opacity)
+                        .transition(pageTransition)
                     }
                 }
                 Button {
@@ -852,11 +856,13 @@ struct NowPlayingScreen: View {
             .foregroundStyle(.white)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .simultaneousGesture(DragGesture(minimumDistance: 39).onEnded { drag in
-                if drag.startLocation.y < 85, drag.translation.height > 75, abs(drag.translation.width) < 44 {
+                let canDismissHere = drag.startLocation.y < 85 || (swipeDownAnywhere && panel == .player)
+                if canDismissHere, drag.translation.height > 75, abs(drag.translation.width) < 44 {
                     if panel == .player { dismiss() } else { show(.player) }
                 }
             })
         }
+        .statusBarHidden(!statusBarShown)
         .confirmationDialog("Sleep timer", isPresented: $sleep) {
             ForEach([5, 15, 30, 45, 60], id: \.self) { value in
                 Button("\(value) minutes") { player.setSleepTimer(value) }
@@ -865,6 +871,12 @@ struct NowPlayingScreen: View {
             Button("Cancel", role: .cancel) {}
         }
         .onChange(of: player.track?.id) { _, _ in seeking = nil }
+    }
+
+    private var pageTransition: AnyTransition {
+        guard cardTransition && !reduceMotion else { return .opacity }
+        let movement = AnyTransition.offset(y: 28).combined(with: .opacity)
+        return elementBlur ? movement.combined(with: .elementFocus(radius: 8)) : movement
     }
 
     private func flagship(_ track: Track, frame: GeometryProxy) -> some View {
@@ -947,7 +959,8 @@ struct NowPlayingScreen: View {
                 }
                 .id(track.id)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .transition(.opacity.combined(with: .offset(y: 7)))
+                .transition(.opacity.combined(with: .offset(y: 7))
+                    .combined(with: elementBlur ? .elementFocus(radius: 5) : .identity))
                 .animation(motion.animate(.easeInOut(duration: 0.28)), value: track.id)
                 .matchedGeometryEffect(id: "title-block", in: playerPageMotion)
                 Button { library.change { $0.like(track) } } label: {

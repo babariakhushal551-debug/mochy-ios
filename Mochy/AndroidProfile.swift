@@ -199,8 +199,6 @@ private struct ProfileDotPattern: Shape {
 struct SettingsScreen: View {
     @EnvironmentObject private var library: Library
     @EnvironmentObject private var player: Player
-    @AppStorage("appearance") private var appearance = "Dark"
-    @AppStorage("playerStyle") private var playerStyle = "Artwork"
     @AppStorage("pauseSearchHistory") private var pauseSearchHistory = false
     @State private var query = ""
     let exportLibrary: () -> Void
@@ -239,6 +237,8 @@ struct SettingsScreen: View {
     @ViewBuilder private func category(_ title: String) -> some View {
         if title == "About app" {
             MochyAboutScreen()
+        } else if title == "Customisation" {
+            CustomisationScreen()
         } else {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
@@ -251,15 +251,6 @@ struct SettingsScreen: View {
                         NavigationLink { HistoryScreen() } label: {
                             MochyPageCard(title: "Listening activity", detail: nil, icon: "clock")
                         }.buttonStyle(.plain)
-                    case "Customisation":
-                        Picker("Theme", selection: $appearance) {
-                            ForEach(["System", "Light", "Dark"], id: \.self) { Text($0) }
-                        }.settingsRow()
-                        Picker("Player style", selection: $playerStyle) {
-                            Text("Flagship").tag("Artwork")
-                            Text("Compact").tag("Compact")
-                        }.settingsRow()
-                        AnimationSettingsSection()
                     case "Storage":
                         Button(action: exportLibrary) {
                             MochyPageCard(title: "Export library", detail: "Liked songs and playlists as CSV", icon: "square.and.arrow.up")

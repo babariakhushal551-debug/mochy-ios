@@ -289,6 +289,7 @@ struct CatalogEntryAction<LabelContent: View>: View {
 }
 
 struct CatalogRail: View {
+    @AppStorage(CoverRounding.key) private var rounding = CoverRounding.standard
     let title: String
     let entries: [CatalogEntry]
 
@@ -313,7 +314,7 @@ struct CatalogRail: View {
                             VStack(alignment: .leading, spacing: 5) {
                                 CatalogArtwork(url: entry.artwork, artist: entry.isArtist)
                                     .frame(width: 132, height: 132)
-                                    .clipShape(RoundedRectangle(cornerRadius: entry.isArtist ? 66 : 20))
+                                    .clipShape(RoundedRectangle(cornerRadius: entry.isArtist ? 66 : CoverRounding.radius(rounding)))
                                 Text(entry.title).font(MochyUI.font(14, .semibold)).lineLimit(2)
                                 if !entry.detail.isEmpty {
                                     Text(entry.detail).font(MochyUI.font(12)).foregroundStyle(MochyUI.secondary).lineLimit(1)
@@ -329,6 +330,7 @@ struct CatalogRail: View {
 }
 
 struct CatalogEntryRow: View {
+    @AppStorage(CoverRounding.key) private var rounding = CoverRounding.standard
     let entry: CatalogEntry
     let tracks: [Track]
     var radio = true
@@ -342,7 +344,7 @@ struct CatalogEntryRow: View {
                 HStack(spacing: 12) {
                     CatalogArtwork(url: entry.artwork, artist: entry.isArtist)
                         .frame(width: 48, height: 48)
-                        .clipShape(RoundedRectangle(cornerRadius: entry.isArtist ? 24 : 7))
+                        .clipShape(RoundedRectangle(cornerRadius: entry.isArtist ? 24 : CoverRounding.radius(rounding, scale: 0.56, cap: 20)))
                     VStack(alignment: .leading, spacing: 3) {
                         Text(entry.title).font(MochyUI.font(14, .semibold)).lineLimit(2)
                         if !entry.detail.isEmpty {
