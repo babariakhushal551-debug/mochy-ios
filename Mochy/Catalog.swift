@@ -117,6 +117,24 @@ enum Catalog {
                             id: "67", agent: desktopAgent, body: body)
     }
 
+    struct SearchSuggestions {
+        var queries: [String] = []
+        var recommendations: [CatalogEntry] = []
+    }
+
+    static func suggestions(for input: String) async throws -> SearchSuggestions {
+        let result = try await musicRequest("music/get_search_suggestions", body: ["input": input])
+        return parseSuggestions(result)
+    }
+
+    static func parseSuggestions(_ root: [String: Any]) -> SearchSuggestions {
+        var seen = Set<String>()
+        let queries = renderers(root, keys: ["searchSuggestionRenderer"])
+            .map { displayText($0["suggestion"]) }
+            .filter { !$0.isEmpty && seen.insert($0).inserted }
+        return SearchSuggestions(queries: queries, recommendations: youtubeEntries(root))
+    }
+
     private static func searchResponse(_ query: String, filter: CatalogFilter) async throws -> [String: Any] {
         var body = ["query": query]
         body["params"] = filter.parameter

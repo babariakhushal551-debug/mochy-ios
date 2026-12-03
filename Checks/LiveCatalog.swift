@@ -23,6 +23,11 @@ struct LiveCatalogChecks {
             throw MusicError.invalidData
         }
         report("LIVE PASS Home, Explore, and mood browsing")
+        if let suggestions = try? await Catalog.suggestions(for: "Rick Ast"), !suggestions.queries.isEmpty {
+            report("LIVE PASS Android catalog search suggestions")
+        } else {
+            report("LIVE FAIL no catalog search suggestions returned")
+        }
 
         let result = try await Catalog.find("Rick Astley Never Gonna Give You Up", filter: .videos)
         guard let track = result.compactMap(\.track).first(where: { $0.id == "yt:dQw4w9WgXcQ" }) else {

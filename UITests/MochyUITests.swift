@@ -15,6 +15,13 @@ final class MochyUITests: XCTestCase {
         XCTAssertFalse(app.buttons["Source"].exists)
         _ = app.buttons["Chill"].waitForExistence(timeout: 10)
         capture("Mochy Search", app)
+        let field = app.textFields["catalog-search"]
+        field.tap()
+        field.typeText("Rick Astley\n")
+        XCTAssertTrue(app.buttons["Songs"].waitForExistence(timeout: 15))
+        field.tap()
+        XCTAssertTrue(app.staticTexts["Search history"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["Remove Rick Astley from history"].exists)
 
         app.buttons["tab-library"].tap()
         XCTAssertTrue(app.staticTexts["Library"].exists)

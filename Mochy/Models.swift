@@ -203,6 +203,7 @@ struct LibraryData: Codable {
     var lyricCaptionOffsets: [String: Double]? = nil
     var lyricCaptionMaps: [String: SongVideoMap]? = nil
     var lyricCaptionTranslations: [String: [String?]]? = nil
+    var recentSearches: [String]? = nil
     var lyricAttributions: [String: Catalog.LyricAttribution]? = nil
     var downloads: [String: String] = [:]
     var queue: [String] = []

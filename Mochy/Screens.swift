@@ -6,28 +6,39 @@ struct SearchScreen: View {
     var openProfile: () -> Void
     var requestFocus: Int
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @EnvironmentObject private var library: Library
+    @EnvironmentObject private var player: Player
+    @AppStorage("pauseSearchHistory") private var pauseHistory = false
     @State private var query = ""
+    @State private var submitted = ""
+    @State private var focused = false
+    @State private var dismissFocus = 0
+    @State private var suggestions = Catalog.SearchSuggestions()
     @State private var filter = CatalogFilter.all
     @State private var entries: [CatalogEntry] = []
     @State private var moods: [CatalogMood] = []
     @State private var loading = false
     @State private var error: String?
     @State private var moodError = false
+    private var collapsedHeader: Bool { focused || query.nonEmpty != nil }
 
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 MochyScreenHeader(title: "Search") { ProfileAvatar(action: openProfile) }
-                    .frame(height: query.nonEmpty == nil ? 62 : 0, alignment: .bottom)
-                    .opacity(query.nonEmpty == nil ? 1 : 0)
+                    .frame(height: collapsedHeader ? 0 : 62, alignment: .bottom)
+                    .opacity(collapsedHeader ? 0 : 1)
                     .clipped()
-                    .accessibilityHidden(query.nonEmpty != nil)
+                    .accessibilityHidden(collapsedHeader)
                     .animation(reduceMotion ? nil : .timingCurve(0.57, 0.53, 0, 1, duration: 0.9),
-                               value: query.nonEmpty == nil)
+                               value: collapsedHeader)
                 MochySearchField(placeholder: "Search for tracks, albums, lyrics…", identifier: "catalog-search",
-                                 text: $query, requestFocus: requestFocus)
+                                 text: $query, requestFocus: requestFocus, dismissFocus: dismissFocus,
+                                 onFocusChanged: { focused = $0 }, submit: commitSearch)
                     .padding(.horizontal, MochyUI.margin)
-                if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                if focused || (query.nonEmpty != nil && submitted != query.nonEmpty) {
+                    suggestionRows
+                } else if query.nonEmpty == nil {
                     moodBrowser
                 } else {
                     searchResults
@@ -41,8 +52,86 @@ struct SearchScreen: View {
         .foregroundStyle(.white)
         .background(MochyUI.page.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
-        .task(id: SearchRequest(query: query, filter: filter)) { await search() }
+        .task(id: SearchRequest(query: submitted, filter: filter)) { await search() }
+        .task(id: SuggestionRequest(query: query, showing: focused || (query.nonEmpty != nil && submitted != query.nonEmpty))) {
+            await loadSuggestions()
+        }
         .task { if moods.isEmpty { await loadMoods() } }
+    }
+
+    @ViewBuilder private var suggestionRows: some View {
+        let recent = (library.data.recentSearches ?? []).filter {
+            query.nonEmpty == nil || $0.localizedCaseInsensitiveContains(query)
+        }
+        VStack(alignment: .leading, spacing: 9) {
+            if !recent.isEmpty {
+                MochySectionHeading(title: "Search history")
+                ForEach(recent.prefix(10), id: \.self) { term in suggestionRow(term, recent: true) }
+            }
+            if !suggestions.queries.isEmpty {
+                MochySectionHeading(title: "Suggestions")
+                ForEach(suggestions.queries.prefix(10), id: \.self) { term in suggestionRow(term, recent: false) }
+            }
+            ForEach(suggestions.recommendations.prefix(6)) { entry in
+                CatalogEntryRow(entry: entry, tracks: []).frame(minHeight: 62)
+            }
+            if let term = query.nonEmpty, suggestions.queries.isEmpty {
+                Button("Search for \(term)") { commitSearch(term) }
+                    .font(MochyUI.font(15, .semibold)).padding(.vertical, 8)
+            }
+        }.padding(MochyUI.margin)
+    }
+
+    private func suggestionRow(_ term: String, recent: Bool) -> some View {
+        HStack(spacing: 15) {
+            Button { commitSearch(term) } label: {
+                Label(term, systemImage: recent ? "clock.arrow.circlepath" : "magnifyingglass")
+                    .font(MochyUI.font(15)).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+            }.buttonStyle(.plain)
+            Button {
+                if recent { library.change { $0.recentSearches?.removeAll { $0 == term } } }
+                else { query = term }
+            } label: {
+                Image(systemName: recent ? "xmark" : "arrow.up.left")
+                    .frame(width: 42, height: 44)
+            }.buttonStyle(.plain)
+                .accessibilityLabel(recent ? "Remove \(term) from history" : "Fill search with \(term)")
+        }
+    }
+
+    private func commitSearch(_ value: String) {
+        guard let text = value.nonEmpty else { return }
+        query = text
+        focused = false
+        dismissFocus += 1
+        if let url = URL(string: text), url.scheme != nil, let id = youtubeID(text) {
+            submitted = ""
+            query = ""
+            let fallback = Track(id: "yt:\(id)", source: .youtube, title: "YouTube Music", artist: "",
+                                 artwork: URL(string: "https://i.ytimg.com/vi/\(id)/hqdefault.jpg"))
+            player.startRadio(library.data.tracks[fallback.id] ?? fallback)
+        } else {
+            submitted = text
+            filter = .all
+        }
+        if !pauseHistory {
+            library.change {
+                let prior = ($0.recentSearches ?? []).filter { $0.caseInsensitiveCompare(text) != .orderedSame }
+                $0.recentSearches = Array(([text] + prior).prefix(40))
+            }
+        }
+    }
+
+    private func loadSuggestions() async {
+        suggestions = Catalog.SearchSuggestions()
+        guard focused || (query.nonEmpty != nil && submitted != query.nonEmpty), let input = query.nonEmpty else { return }
+        do {
+            try await Task.sleep(for: .milliseconds(250))
+            let result = try await Catalog.suggestions(for: input)
+            guard !Task.isCancelled else { return }
+            suggestions = result
+        } catch {}
     }
 
     @ViewBuilder private var moodBrowser: some View {
@@ -114,10 +203,9 @@ struct SearchScreen: View {
     private func search() async {
         error = nil
         entries = []
-        guard let text = query.nonEmpty else { loading = false; return }
+        guard let text = submitted.nonEmpty else { loading = false; return }
         loading = true
         do {
-            try await Task.sleep(for: .milliseconds(285))
             let result = try await Catalog.find(text, filter: filter)
             try Task.checkCancellation()
             entries = result
@@ -131,6 +219,11 @@ struct SearchScreen: View {
     private struct SearchRequest: Hashable {
         let query: String
         let filter: CatalogFilter
+    }
+
+    private struct SuggestionRequest: Hashable {
+        let query: String
+        let showing: Bool
     }
 }
 

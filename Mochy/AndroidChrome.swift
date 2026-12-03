@@ -189,6 +189,9 @@ struct MochySearchField: View {
     let identifier: String
     @Binding var text: String
     var requestFocus: Int = 0
+    var dismissFocus: Int = 0
+    var onFocusChanged: ((Bool) -> Void)?
+    var submit: ((String) -> Void)?
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -198,7 +201,7 @@ struct MochySearchField: View {
                 .foregroundStyle(.white)
                 .focused($focused)
                 .submitLabel(.search)
-                .onSubmit { focused = false }
+                .onSubmit { submit?(text); focused = false }
                 .autocorrectionDisabled()
                 .accessibilityLabel(placeholder)
                 .accessibilityIdentifier(identifier)
@@ -213,6 +216,8 @@ struct MochySearchField: View {
         .frame(minHeight: 48)
         .background(focused ? MochyUI.focused : MochyUI.field, in: Capsule())
         .onChange(of: requestFocus) { _, _ in focused = true }
+        .onChange(of: dismissFocus) { _, _ in focused = false }
+        .onChange(of: focused) { _, value in onFocusChanged?(value) }
     }
 }
 

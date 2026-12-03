@@ -144,6 +144,15 @@ let album: [String: Any] = ["musicResponsiveListItemRenderer": [
 let albums = Catalog.youtubeCollections(["contents": [album, album]], filter: .albums)
 verify(albums.count == 1 && albums.first?.id == "MPREb_test" && albums.first?.title == "Album title",
        "read and deduplicate album search browse links")
+let suggestion: [String: Any] = ["searchSuggestionRenderer": [
+    "suggestion": ["runs": [["text": "Blue "], ["text": "Sky"]]]
+]]
+let searchSuggestions = Catalog.parseSuggestions(["contents": [
+    ["searchSuggestionsSectionRenderer": ["contents": [suggestion, suggestion]]],
+    ["searchSuggestionsSectionRenderer": ["contents": [album]]]
+]])
+verify(searchSuggestions.queries == ["Blue Sky"] && searchSuggestions.recommendations.first?.title == "Album title",
+       "parse the original search suggestion and recommendation response")
 let video: [String: Any] = ["musicTwoRowItemRenderer": [
     "title": ["runs": [["text": "Music video"]]],
     "navigationEndpoint": ["watchEndpoint": ["videoId": "dQw4w9WgXcQ"]]

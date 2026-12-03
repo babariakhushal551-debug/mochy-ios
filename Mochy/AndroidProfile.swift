@@ -199,6 +199,7 @@ struct SettingsScreen: View {
     @EnvironmentObject private var player: Player
     @AppStorage("appearance") private var appearance = "Dark"
     @AppStorage("playerStyle") private var playerStyle = "Artwork"
+    @AppStorage("pauseSearchHistory") private var pauseSearchHistory = false
     @State private var query = ""
     let exportLibrary: () -> Void
     let editProfile: () -> Void
@@ -243,6 +244,7 @@ struct SettingsScreen: View {
                         Toggle("Autoplay similar music", isOn: $player.autoplay)
                             .padding(17).background(MochyUI.tileHigh, in: RoundedRectangle(cornerRadius: 19))
                     case "App behaviour":
+                        Toggle("Pause search history", isOn: $pauseSearchHistory).settingsRow()
                         NavigationLink { HistoryScreen() } label: {
                             MochyPageCard(title: "Listening activity", detail: nil, icon: "clock")
                         }.buttonStyle(.plain)
