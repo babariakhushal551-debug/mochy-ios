@@ -83,6 +83,14 @@ final class MochyUITests: XCTestCase {
         capture("Mochy Lyrics", app)
         app.buttons["close-player"].tap()
         XCTAssertTrue(app.buttons["Previous track"].waitForExistence(timeout: 10))
+        let current = app.staticTexts["flagship-track-title"]
+        let initialTitle = current.label
+        let seek = app.descendants(matching: .any)["playback-seek"].firstMatch
+        XCTAssertTrue(seek.waitForExistence(timeout: 10))
+        seek.coordinate(withNormalizedOffset: CGVector(dx: 0.985, dy: 0.5)).tap()
+        let advanced = expectation(for: NSPredicate(format: "exists == true AND label != %@", initialTitle),
+                                    evaluatedWith: current)
+        wait(for: [advanced], timeout: 30)
         app.buttons["close-player"].tap()
     }
 

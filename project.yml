@@ -16,8 +16,8 @@ targets:
       path: Mochy/Info.plist
       properties:
         CFBundleDisplayName: Mochy
-        CFBundleShortVersionString: "0.6.0"
-        CFBundleVersion: "7"
+        CFBundleShortVersionString: "0.7.0"
+        CFBundleVersion: "8"
         LSRequiresIPhoneOS: true
         UILaunchScreen: {}
         UIBackgroundModes: [audio]

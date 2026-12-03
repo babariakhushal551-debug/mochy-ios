@@ -48,6 +48,8 @@ final class Player: ObservableObject {
     private var itemDuration: NSKeyValueObservation?
     private var timeControl: NSKeyValueObservation?
     private var timeObserver: Any?
+    private var playbackEnd: Double?
+    private var handledEnd = false
     private var notices: [NSObjectProtocol] = []
     private var wantsPlay = false
     private var didLogTrack = false
@@ -80,8 +82,11 @@ final class Player: ObservableObject {
                 self.updateNowPlaying()
             }
         }
-        timeObserver = engine.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.2, preferredTimescale: 600), queue: .main) { [weak self] time in
-            Task { @MainActor in self?.clock(time) }
+        timeObserver = engine.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.066, preferredTimescale: 600), queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.clock(self.engine.currentTime())
+            }
         }
         observeNotices()
         installRemoteCommands()
@@ -245,6 +250,7 @@ final class Player: ObservableObject {
         }
         do {
             try activateAudio()
+            if handledEnd, !advanceAfterRadio { handledEnd = false }
             wantsPlay = true
             engine.playImmediately(atRate: speed)
             watchForStartup()
@@ -254,7 +260,8 @@ final class Player: ObservableObject {
     func seek(_ seconds: Double) {
         guard seconds.isFinite, track != nil else { return }
         position = min(max(0, seconds), duration > 0 ? duration : max(0, seconds))
-        engine.seek(to: CMTime(seconds: position, preferredTimescale: 600))
+        engine.seek(to: CMTime(seconds: position, preferredTimescale: 600),
+                    toleranceBefore: .zero, toleranceAfter: .zero)
         updateNowPlaying()
         checkpoint()
     }
@@ -302,6 +309,8 @@ final class Player: ObservableObject {
         let token = generation
         status = nil
         itemDuration = nil
+        playbackEnd = nil
+        handledEnd = false
         engine.pause()
         engine.replaceCurrentItem(with: nil)
         wantsPlay = autoPlay
@@ -381,6 +390,12 @@ final class Player: ObservableObject {
     }
 
     private func refreshDuration(_ item: AVPlayerItem, track: Track, media: PlayableMedia) {
+        let boundary = PlaybackDuration.endBoundary(catalog: track.duration, provider: media.duration,
+                                                    item: item.duration.seconds, local: media.url.isFileURL)
+        if playbackEnd != boundary {
+            playbackEnd = boundary
+            item.forwardPlaybackEndTime = boundary.map { CMTime(seconds: $0, preferredTimescale: 600) } ?? .invalid
+        }
         let value = PlaybackDuration.displayed(catalog: track.duration, provider: media.duration,
                                               item: item.duration.seconds, local: media.url.isFileURL)
         guard duration != value else { return }
@@ -397,6 +412,8 @@ final class Player: ObservableObject {
         request?.cancel()
         status = nil
         itemDuration = nil
+        playbackEnd = nil
+        handledEnd = false
         engine.replaceCurrentItem(with: nil)
         loading = true
         resolve(track, token: generation)
@@ -446,12 +463,13 @@ final class Player: ObservableObject {
     }
 
     private func clock(_ time: CMTime) {
-        guard engine.currentItem?.status == .readyToPlay, time.seconds.isFinite else { return }
-        let delta = time.seconds - position
+        guard let item = engine.currentItem, item.status == .readyToPlay, time.seconds.isFinite, !handledEnd else { return }
+        let played = playbackEnd.map { min($0, time.seconds) } ?? time.seconds
+        let delta = played - position
         if playing && delta > 0 && delta <= 1.6 {
             uncommittedListeningTime += delta / max(0.5, Double(speed))
         }
-        position = max(0, time.seconds)
+        position = max(0, played)
         if let limit = sleepUntil, Date() >= limit { pause(); setSleepTimer(nil) }
         if let track, playing, !didLogTrack, position > 1 {
             radioFailures = 0
@@ -463,6 +481,27 @@ final class Player: ObservableObject {
             }
         }
         if abs(position - lastCheckpoint) >= 15 { checkpoint() }
+        if let playbackEnd, time.seconds >= playbackEnd { finishItem(item) }
+    }
+
+    private func finishItem(_ item: AVPlayerItem) {
+        guard engine.currentItem === item, wantsPlay, !handledEnd else { return }
+        handledEnd = true
+        startupWatch?.cancel()
+        engine.pause()
+        if repeatMode == .one {
+            let token = generation
+            position = 0
+            Task {
+                await engine.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
+                guard generation == token, engine.currentItem === item else { return }
+                handledEnd = false
+                if wantsPlay { resume() }
+                updateNowPlaying()
+            }
+        } else {
+            next(automatic: true)
+        }
     }
 
     private func updateNowPlaying() {
@@ -484,8 +523,8 @@ final class Player: ObservableObject {
         let center = NotificationCenter.default
         notices.append(center.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: nil, queue: .main) { [weak self] notice in
             Task { @MainActor in
-                guard let self, notice.object as? AVPlayerItem === self.engine.currentItem else { return }
-                self.next(automatic: true)
+                guard let self, let item = notice.object as? AVPlayerItem else { return }
+                self.finishItem(item)
             }
         })
         notices.append(center.addObserver(forName: .AVPlayerItemFailedToPlayToEndTime, object: nil, queue: .main) { [weak self] notice in

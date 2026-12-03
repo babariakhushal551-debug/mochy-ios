@@ -40,6 +40,15 @@ enum PlaybackDuration {
         // Keep the catalog clock stable even when container timing varies within the same recording.
         return catalog ?? provider ?? item ?? 0
     }
+
+    static func endBoundary(catalog: Double?, provider: Double?, item: Double?, local: Bool) -> Double? {
+        guard !local, let item = valid(item), let reference = valid(provider) ?? valid(catalog),
+              item > reference, !close(reference, item) else { return nil }
+        // With only catalog metadata, override only a near-doubled timeline. That metadata
+        // may describe another edition of the recording.
+        if valid(provider) == nil && abs(item - reference * 2) > max(2, reference * 0.04) { return nil }
+        return reference
+    }
 }
 
 struct Track: Codable, Hashable, Identifiable {
@@ -457,6 +466,75 @@ struct Lyrics {
             else { last = middle }
         }
         return first > 0 ? first - 1 : nil
+    }
+
+    func highlightedIndex(at position: Double) -> Int? {
+        guard let last = lines.last, position < (last.words.last?.end ?? last.seconds + 5) else { return nil }
+        return activeIndex(at: position + 0.3)
+    }
+}
+
+// The constant-offset case of Android's CaptionAligner.kt. It only applies a shift
+// when independent, ordered lyric lines agree on that shift.
+enum CaptionTiming {
+    struct Cue: Sendable { let time: Double; let text: String }
+
+    static func offset(lyrics: Lyrics, cues: [Cue]) -> Double? {
+        let lines = lyrics.lines.prefix(240).filter { !$0.background && !$0.text.isEmpty }
+        guard lines.count >= 4 else { return nil }
+        let fragments = cues.prefix(5_000).compactMap { cue -> (Double, String)? in
+            guard cue.time.isFinite, (0...86_400).contains(cue.time),
+                  !cue.text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("[") else { return nil }
+            let text = normalize(cue.text)
+            return text.isEmpty ? nil : (cue.time, text)
+        }
+        var text = ""
+        var times: [Double] = []
+        for (time, fragment) in fragments {
+            text += fragment
+            times.append(contentsOf: repeatElement(time, count: fragment.utf16.count))
+        }
+        let words = text as NSString
+        guard words.length > 0 else { return nil }
+        var offsets: [(line: Int, seconds: Double)] = []
+        for line in lines {
+            let phrase = normalize(line.text)
+            guard phrase.count >= 9, phrase.utf16.count <= words.length else { continue }
+            var start = 0
+            while start < words.length {
+                let found = words.range(of: phrase, options: .literal,
+                                        range: NSRange(location: start, length: words.length - start))
+                guard found.location != NSNotFound else { break }
+                let offset = line.seconds - times[found.location]
+                if abs(offset) <= 30 { offsets.append((line.id, offset)) }
+                start = NSMaxRange(found)
+            }
+        }
+        guard !offsets.isEmpty else { return nil }
+        let sorted = offsets.sorted { $0.seconds < $1.seconds }
+        var best: [(line: Int, seconds: Double)] = []
+        var lower = 0
+        for upper in sorted.indices {
+            while sorted[upper].seconds - sorted[lower].seconds > 1.35 { lower += 1 }
+            if upper - lower + 1 > best.count { best = Array(sorted[lower...upper]) }
+        }
+        let distinct = Set(best.map(\.line))
+        guard distinct.count >= max(4, Int(Double(lines.count) * 0.18)),
+              best.count <= distinct.count * 2,
+              let first = distinct.min(), let last = distinct.max(),
+              lyrics.lines[last].seconds - lyrics.lines[first].seconds >= 10 else { return nil }
+        let median = best[best.count / 2].seconds
+        let rival = sorted.filter { abs($0.seconds - median) > 1.5 }
+        let competing = rival.contains { anchor in
+            Set(rival.filter { abs($0.seconds - anchor.seconds) <= 0.67 }.map(\.line)).count >= distinct.count
+        }
+        return competing ? nil : (median * 100).rounded() / 100
+    }
+
+    private static func normalize(_ input: String) -> String {
+        let normalized = input.precomposedStringWithCompatibilityMapping
+            .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+        return String(normalized.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) })
     }
 }
 

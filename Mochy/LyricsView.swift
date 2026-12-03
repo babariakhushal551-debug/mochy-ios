@@ -17,8 +17,12 @@ struct LyricsView: View {
     @State private var loadAttempt = 0
     @State private var manualScroll = false
     @State private var recenter: Task<Void, Never>?
+    @State private var timingSheet = false
+    @State private var timingDraft = 0.0
+    @State private var aligning = false
+    @State private var timingMessage: String?
 
-    private var offset: Double { library.data.lyricOffsets?[track.id] ?? 0 }
+    private var offset: Double { timingSheet ? timingDraft : library.data.lyricOffsets?[track.id] ?? 0 }
     private var lyricTime: Double { player.position + offset }
     private var scrollMotion: Animation {
         motionStyle.rises ? .timingCurve(0.42, 0, 0.16, 1, duration: 0.95) : .timingCurve(0.5, 0.45, 0, 1, duration: 0.95)
@@ -39,6 +43,14 @@ struct LyricsView: View {
             footer
         }
         .task(id: loadAttempt) { await load(refresh: loadAttempt > 0) }
+        .task(id: lyrics?.raw) {
+            guard let lyrics, library.data.lyricOffsets?[track.id] == nil, source != "Imported" else { return }
+            if let amount = await Catalog.lyricOffset(for: track, lyrics: lyrics), !Task.isCancelled,
+               library.data.lyrics[track.id] == lyrics.raw, library.data.lyricOffsets?[track.id] == nil {
+                saveOffset(amount)
+            }
+        }
+        .sheet(isPresented: $timingSheet) { timingControls }
         .onDisappear { recenter?.cancel() }
         .fileImporter(isPresented: $pickFile, allowedContentTypes: [.plainText, UTType(filenameExtension: "lrc") ?? .data]) { result in
             do {
@@ -79,9 +91,11 @@ struct LyricsView: View {
                             Text(style.rawValue).tag(style)
                         }
                     }
-                    Button("Show lyrics 0.25s earlier") { adjust(by: 0.25) }
-                    Button("Show lyrics 0.25s later") { adjust(by: -0.25) }
-                    if offset != 0 { Button("Reset timing (\(offset.formatted())s)") { adjust(by: -offset) } }
+                    Button("Lyric timing") {
+                        timingDraft = offset
+                        timingMessage = nil
+                        timingSheet = true
+                    }
                 }
             } label: {
                 Image(systemName: "ellipsis").font(.system(size: 20, weight: .semibold))
@@ -89,6 +103,51 @@ struct LyricsView: View {
             }.accessibilityLabel("Lyrics options")
         }
         .padding(.horizontal, 35)
+    }
+
+    private var timingControls: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack {
+                Text("Lyric timing").font(MochyUI.font(23, .bold))
+                Spacer()
+                Button("Done") {
+                    saveOffset(timingDraft)
+                    timingSheet = false
+                }
+            }
+            HStack {
+                Button { setTiming(timingDraft - 0.05) } label: { Image(systemName: "minus") }
+                    .accessibilityLabel("Later 50 milliseconds")
+                Spacer()
+                Text(timingDraft, format: .number.sign(strategy: .always()).precision(.fractionLength(2)))
+                    .monospacedDigit().accessibilityIdentifier("lyric-timing-value")
+                Text("s")
+                Spacer()
+                Button { setTiming(timingDraft + 0.05) } label: { Image(systemName: "plus") }
+                    .accessibilityLabel("Earlier 50 milliseconds")
+            }
+            Slider(value: $timingDraft, in: -30...30, step: 0.01, onEditingChanged: { editing in
+                if !editing { saveOffset(timingDraft) }
+            }).accessibilityLabel("Lyric timing")
+            HStack {
+                Text("Later")
+                Spacer()
+                Text("Earlier")
+            }.font(MochyUI.font(13)).foregroundStyle(MochyUI.secondary)
+            HStack {
+                Button("Reset") { setTiming(0) }
+                Spacer()
+                if track.source == .youtube {
+                    Button(aligning ? "Matching captions…" : "Sync to video captions") {
+                        Task { await syncTiming() }
+                    }.disabled(aligning)
+                }
+            }
+            if let timingMessage { Text(timingMessage).font(MochyUI.font(13)).foregroundStyle(MochyUI.secondary) }
+        }
+        .padding(24)
+        .presentationDetents([.height(320), .medium])
+        .presentationDragIndicator(.visible)
     }
 
     private func plain(_ text: String) -> some View {
@@ -100,8 +159,12 @@ struct LyricsView: View {
     }
 
     private func timed(_ lyrics: Lyrics) -> some View {
-        let index = lyrics.activeIndex(at: lyricTime)
-        let gap = interlude(in: lyrics, index: index)
+        let index = if let highlighted = lyrics.highlightedIndex(at: lyricTime) {
+            Optional(highlighted)
+        } else if lyrics.activeIndex(at: lyricTime) == lyrics.lines.count - 1 {
+            Optional(lyrics.lines.count)
+        } else { nil as Int? }
+        let gap = interlude(in: lyrics, index: lyrics.activeIndex(at: lyricTime))
         let active = gap?.id ?? index
         let firstVoice = lyrics.lines.first { $0.voice != nil }?.voice
         let secondVoice = lyrics.lines.first { $0.voice != nil && $0.voice != firstVoice }?.voice
@@ -139,14 +202,14 @@ struct LyricsView: View {
                     }
                     .onEnded { _ in if manualScroll { resumeFollowing(after: 3.5) } })
                 .onChange(of: active, initial: true) { previous, current in
-                    if !manualScroll, let current {
+                    if !manualScroll, let current, current < lyrics.lines.count {
                         withAnimation(reduceMotion || previous == current ? nil : scrollMotion) {
                             proxy.scrollTo(current, anchor: UnitPoint(x: 0.5, y: 0.18))
                         }
                     }
                 }
                 .onChange(of: manualScroll) { _, manual in
-                    if !manual, let active {
+                    if !manual, let active, active < lyrics.lines.count {
                         withAnimation(reduceMotion ? nil : scrollMotion) {
                             proxy.scrollTo(active, anchor: UnitPoint(x: 0.5, y: 0.18))
                         }
@@ -297,11 +360,29 @@ struct LyricsView: View {
         library.storeLyrics(text, source: source, attribution: attribution, trackID: track.id)
     }
 
-    private func adjust(by delta: Double) {
+    private func setTiming(_ value: Double) {
+        timingDraft = min(30, max(-30, value))
+        saveOffset(timingDraft)
+    }
+
+    private func saveOffset(_ value: Double) {
         library.change {
             var offsets = $0.lyricOffsets ?? [:]
-            offsets[track.id] = min(30, max(-30, offset + delta))
+            offsets[track.id] = min(30, max(-30, value))
             $0.lyricOffsets = offsets
+        }
+    }
+
+    private func syncTiming() async {
+        guard let lyrics, !aligning else { return }
+        aligning = true
+        defer { aligning = false }
+        if let corrected = await Catalog.lyricOffset(for: track, lyrics: lyrics),
+           library.data.lyrics[track.id] == lyrics.raw {
+            setTiming(corrected)
+            timingMessage = "Matched to this recording’s captions."
+        } else {
+            timingMessage = "No matching timed captions were available."
         }
     }
 }
@@ -353,7 +434,7 @@ struct MiniLyricsTicker: View {
 
     private func activeLine(at time: Double) -> LyricLine? {
         guard let lyrics else { return nil }
-        if let index = lyrics.activeIndex(at: time), !lyrics.lines[index].text.isEmpty { return lyrics.lines[index] }
+        if let index = lyrics.highlightedIndex(at: time), !lyrics.lines[index].text.isEmpty { return lyrics.lines[index] }
         return nil
     }
 }

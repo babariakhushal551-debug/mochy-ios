@@ -59,6 +59,24 @@ verify(PlaybackDuration.displayed(catalog: 120, provider: 120, item: 184, local:
 verify(PlaybackDuration.displayed(catalog: nil, provider: nil, item: 184, local: false) == 184 &&
        PlaybackDuration.displayed(catalog: nil, provider: .infinity, item: 0, local: false) == 0,
        "support direct links when item time arrives and leave indefinite streams unknown")
+verify(PlaybackDuration.endBoundary(catalog: 214, provider: 213, item: 426.131, local: false) == 213 &&
+       PlaybackDuration.endBoundary(catalog: 120, provider: nil, item: 240, local: false) == 120,
+       "terminate doubled AV timelines at the actual stream boundary")
+verify(PlaybackDuration.endBoundary(catalog: 120, provider: nil, item: 180, local: false) == nil &&
+       PlaybackDuration.endBoundary(catalog: 120, provider: 120, item: 240, local: true) == nil &&
+       PlaybackDuration.endBoundary(catalog: 120, provider: 120, item: 119, local: false) == nil,
+       "leave local files, unmapped editions and shorter streams with their natural end")
+let verse = ["Listen for the turning tide", "Carry the lantern down", "Follow the valley road", "Let the colors turn to gold"]
+let lateLyrics = Lyrics(verse.enumerated().map { index, line in
+    Lyrics.stamp(milliseconds: (index + 2) * 5000 + 8500) + line
+}.joined(separator: "\n"))
+let captionCues = verse.enumerated().map { CaptionTiming.Cue(time: Double(($0.offset + 2) * 5), text: $0.element) }
+verify(CaptionTiming.offset(lyrics: lateLyrics, cues: captionCues) == 8.5,
+       "recover an 8.5 second lyric delay from the actual recording's captions")
+verify(CaptionTiming.offset(lyrics: lateLyrics, cues: Array(captionCues.prefix(2))) == nil,
+       "reject sparse caption alignment")
+verify(lateLyrics.highlightedIndex(at: 18.25) == 0 && lateLyrics.highlightedIndex(at: 100) == nil,
+       "use Android's 300 millisecond lead and clear the last line during the outro")
 verify(youtubeID("https://youtu.be/dQw4w9WgXcQ?si=x") == "dQw4w9WgXcQ", "read YouTube short links")
 verify(youtubeID("https://youtube.com.invalid/watch?v=dQw4w9WgXcQ") == nil, "reject unrelated hosts")
 verify(secureURL(URL(string: "https://name:secret@example.com/audio.mp3")) == nil, "reject user info in URLs")

@@ -684,6 +684,47 @@ enum Catalog {
         await lyricRequests.value(for: track) { await findLyrics(for: track) }
     }
 
+    static func lyricOffset(for track: Track, lyrics: Lyrics) async -> Double? {
+        guard track.source == .youtube, let id = youtubeID(String(track.id.dropFirst(3))),
+              lyrics.timingQuality > 0, lyrics.lines.count >= 4 else { return nil }
+        guard let response = try? await innerTube(youtube, endpoint: "player", client: "IOS", version: "21.03.1", id: "5",
+            agent: "com.google.ios.youtube/21.03.1 (iPhone16,2; U; CPU iOS 18_2 like Mac OS X;)",
+            body: ["videoId": id]) else { return nil }
+        let captions = (response["captions"] as? [String: Any])?["playerCaptionsTracklistRenderer"] as? [String: Any]
+        let tracks = captions?["captionTracks"] as? [[String: Any]] ?? []
+        let ranked = tracks.filter { ($0["kind"] as? String) == "asr" } + tracks.filter { ($0["kind"] as? String) != "asr" }
+        for entry in ranked.prefix(3) {
+            guard !Task.isCancelled else { break }
+            guard let raw = entry["baseUrl"] as? String, let url = secureURL(URL(string: raw)),
+                  let host = url.host, host == "www.youtube.com" || host == "youtube.com" || host == "m.youtube.com",
+                  url.path == "/api/timedtext",
+                  var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { continue }
+            parts.queryItems = (parts.queryItems ?? []).filter { $0.name != "fmt" } + [.init(name: "fmt", value: "json3")]
+            guard let endpoint = parts.url, let data = try? await lyricData(endpoint),
+                  let body = try? JSONDecoder().decode(TimedCaptionResponse.self, from: data),
+                  let offset = CaptionTiming.offset(lyrics: lyrics, cues: body.cues) else { continue }
+            return offset
+        }
+        return nil
+    }
+
+    private struct TimedCaptionResponse: Decodable {
+        struct Event: Decodable {
+            struct Segment: Decodable { let utf8: String?; let tOffsetMs: Double? }
+            let tStartMs: Double?
+            let segs: [Segment]?
+        }
+        let events: [Event]
+        var cues: [CaptionTiming.Cue] {
+            events.flatMap { event in
+                guard let start = event.tStartMs else { return [CaptionTiming.Cue]() }
+                return (event.segs ?? []).compactMap { segment in
+                    segment.utf8.map { CaptionTiming.Cue(time: (start + (segment.tOffsetMs ?? 0)) / 1000, text: $0) }
+                }
+            }
+        }
+    }
+
     private static func findLyrics(for track: Track) async -> LyricMatch? {
         await withTaskGroup(of: LyricMatch?.self) { group in
             let id = track.source == .youtube ? youtubeID(String(track.id.dropFirst(3))) : nil

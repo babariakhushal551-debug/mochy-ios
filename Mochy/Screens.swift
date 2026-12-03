@@ -846,6 +846,7 @@ struct NowPlayingScreen: View {
             HStack(spacing: 6) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(track.title).font(MochyUI.font(23, .bold, relative: .title2)).tracking(-0.7).lineLimit(1)
+                        .accessibilityIdentifier("flagship-track-title")
                     if !track.artist.isEmpty {
                         Text(track.artist).font(MochyUI.font(16)).foregroundStyle(.white.opacity(0.73)).lineLimit(1)
                     }
@@ -1066,7 +1067,9 @@ private struct MochySeekBar: View {
                     })
         }
         .frame(height: 25)
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel("Playback position")
+        .accessibilityIdentifier("playback-seek")
         .accessibilityValue(duration > 0 ? (value / duration).formatted(.percent.precision(.fractionLength(0))) : "Unknown")
         .accessibilityAdjustableAction { direction in
             guard duration > 0 else { return }
