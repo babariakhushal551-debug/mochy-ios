@@ -161,6 +161,14 @@ final class MochyUITests: XCTestCase {
         XCTAssertTrue(wave.isSelected)
         capture("Mochy Lyrics Customisation", app)
         app.buttons["lyrics-style-Style 1"].tap()
+
+        findCustomisation("home styles", in: app)
+        app.buttons["home-style-Listen now"].tap()
+        app.buttons["tab-home"].tap()
+        XCTAssertTrue(app.staticTexts["Start listening"].waitForExistence(timeout: 10))
+        openCustomisation(app)
+        findCustomisation("home styles", in: app)
+        app.buttons["home-style-Mochyy"].tap()
     }
 
     @MainActor

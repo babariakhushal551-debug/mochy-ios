@@ -28,6 +28,7 @@ struct CustomisationScreen: View {
         case cover = "cover rounding corner radius square rounded art"
         case playlist = "playlist styles flow classic minimal header album"
         case player = "player styles flagship compact"
+        case home = "home styles mochyy listen now hop in hero"
         case elementBlur = "element blur lyrics lines cover zoom titles menus page swipes"
         case animation = "animation speed motion transitions off faster slower"
         case lyrics = "lyrics animation style 1 2 boring plain glow wave translation"
@@ -101,6 +102,8 @@ struct CustomisationScreen: View {
                     Text("Compact").tag("Compact")
                 }.pickerStyle(.segmented)
             }
+        case .home:
+            HomeStyleSection()
         case .elementBlur:
             ElementBlurSection()
         case .animation:
@@ -137,6 +140,98 @@ enum PlaylistAppearance: String, CaseIterable {
     case minimal = "Minimal"
 
     static let key = "playlistStyle"
+}
+
+enum HomeAppearance: String, CaseIterable {
+    case mochyy = "Mochyy"
+    case listenNow = "Listen now"
+    case hopIn = "Hop in"
+
+    static let key = "homeStyle"
+}
+
+private struct HomeStyleSection: View {
+    @AppStorage(HomeAppearance.key) private var selection = HomeAppearance.mochyy
+    @AppStorage(CoverRounding.key) private var rounding = CoverRounding.standard
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Home styles").font(MochyUI.font(24, .bold)).accessibilityAddTraits(.isHeader)
+            ScrollView(.horizontal) {
+                HStack(spacing: 11) {
+                    ForEach(HomeAppearance.allCases, id: \.self) { style in
+                        Button {
+                            selection = style
+                        } label: {
+                            VStack(alignment: .leading, spacing: 0) {
+                                Text(style.rawValue).font(MochyUI.font(15, .semibold))
+                                    .padding([.leading, .top], 22)
+                                Spacer(minLength: 10)
+                                preview(style)
+                            }
+                            .frame(width: 160, height: 187, alignment: .leading)
+                            .background(Color(hex: 0x1C1C1E), in: RoundedRectangle(cornerRadius: 22))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 22)
+                                    .strokeBorder(selection == style ? .white.opacity(0.9) : .clear, lineWidth: 2)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(selection == style ? .isSelected : [])
+                        .accessibilityIdentifier("home-style-\(style.rawValue)")
+                    }
+                }
+            }.scrollIndicators(.hidden)
+        }
+    }
+
+    private func preview(_ style: HomeAppearance) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            if style == .mochyy {
+                RoundedRectangle(cornerRadius: 4).fill(.white.opacity(0.28)).frame(height: 66)
+                    .overlay(alignment: .bottomLeading) { bar(width: 45).padding(6) }
+            } else {
+                bar(width: style == .listenNow ? 54 : 34)
+                if style == .listenNow {
+                    ForEach(0..<3) { _ in
+                        HStack(spacing: 5) {
+                            tile.frame(width: 14, height: 14)
+                            bar(width: 29)
+                        }
+                    }
+                } else {
+                    ForEach(0..<2) { _ in
+                        HStack(spacing: 5) {
+                            tile.frame(height: 24)
+                            tile.frame(height: 24)
+                        }
+                    }
+                }
+            }
+            bar(width: 36)
+            HStack(spacing: 5) {
+                tile.frame(height: 17)
+                tile.frame(height: 17)
+                tile.frame(height: 17)
+            }
+        }
+        .padding(10)
+        .frame(width: 108, height: 126, alignment: .topLeading)
+        .background(Color(hex: 0x2B2B2D))
+        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 15, topTrailingRadius: 15))
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .padding(.trailing, 12)
+        .accessibilityHidden(true)
+    }
+
+    private var tile: some View {
+        RoundedRectangle(cornerRadius: CoverRounding.radius(rounding, scale: 0.2))
+            .fill(.white.opacity(0.28))
+    }
+
+    private func bar(width: CGFloat) -> some View {
+        Capsule().fill(.white.opacity(0.54)).frame(width: width, height: 4)
+    }
 }
 
 struct CoverRoundingSection: View {

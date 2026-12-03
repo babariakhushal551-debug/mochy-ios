@@ -5,11 +5,14 @@ struct DiscoveryScreen: View {
     private struct HeroCycle: Equatable {
         let ids: [String]
         let motion: MochyMotion
+        let appearance: HomeAppearance
     }
 
     @EnvironmentObject private var library: Library
     @EnvironmentObject private var player: Player
     @AppStorage("discovery.cache.v1") private var cache = Data()
+    @AppStorage(HomeAppearance.key) private var appearance = HomeAppearance.mochyy
+    @AppStorage(CoverRounding.key) private var rounding = CoverRounding.standard
     @State private var home: [CatalogShelf] = []
     @State private var explore: [CatalogShelf] = []
     @State private var picked: [CatalogShelf] = []
@@ -27,8 +30,12 @@ struct DiscoveryScreen: View {
         GeometryReader { frame in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    heroArea(height: max(320, min(620, (frame.size.height + frame.safeAreaInsets.top) * 0.61)),
-                             topInset: frame.safeAreaInsets.top)
+                    if appearance == .mochyy {
+                        heroArea(height: max(320, min(620, (frame.size.height + frame.safeAreaInsets.top) * 0.61)),
+                                 topInset: frame.safeAreaInsets.top)
+                    } else {
+                        compactHome(width: frame.size.width, topInset: frame.safeAreaInsets.top)
+                    }
                     VStack(alignment: .leading, spacing: 25) {
                         if !recent.isEmpty { CatalogRail(title: "Recently Played", entries: recent.map(CatalogEntry.track)) }
                         ForEach(picked) { shelf in
@@ -58,9 +65,9 @@ struct DiscoveryScreen: View {
         .refreshable { await reload() }
         .task { if !loaded { await reload() } }
         .task(id: seeds.map(\.id)) { await loadPicks(seeds) }
-        .task(id: HeroCycle(ids: heroes.map(\.entry.id), motion: motion)) {
+        .task(id: HeroCycle(ids: heroes.map(\.entry.id), motion: motion, appearance: appearance)) {
             heroIndex = 0
-            guard !reduceMotion && heroes.count > 1 else { return }
+            guard appearance == .mochyy, !reduceMotion, heroes.count > 1 else { return }
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .milliseconds(5500)) } catch { return }
                 guard !Task.isCancelled else { return }
@@ -98,6 +105,106 @@ struct DiscoveryScreen: View {
         var seen = Set<String>()
         let unique = library.data.history.filter { seen.insert($0.trackID).inserted }
         return Array(unique.lazy.compactMap { library.data.tracks[$0.trackID] }.prefix(14))
+    }
+
+    private var mostPlayed: [Track] {
+        let counts = Dictionary(grouping: library.data.history, by: \.trackID).mapValues(\.count)
+        return counts.keys.sorted {
+            let left = counts[$0, default: 0]
+            let right = counts[$1, default: 0]
+            return left == right ? $0 < $1 : left > right
+        }.compactMap { library.data.tracks[$0] }
+    }
+
+    private var startListening: [Track] {
+        var seen = Set<String>()
+        let ordered = [player.track].compactMap { $0 } + recent + mostPlayed
+            + library.data.liked.compactMap { library.data.tracks[$0] }
+        return Array(ordered.lazy.filter { seen.insert($0.id).inserted }.prefix(18))
+    }
+
+    private enum HopInItem: Identifiable {
+        case track(Track)
+        case playlist(Playlist)
+
+        var id: String {
+            switch self {
+            case .track(let track): return "track:" + track.id
+            case .playlist(let playlist): return "playlist:" + playlist.id.uuidString
+            }
+        }
+    }
+
+    private var hopInItems: [HopInItem] {
+        let history = recent.map(HopInItem.track) + [player.track].compactMap { $0 }.map(HopInItem.track)
+        let playlists = library.data.playlists.filter { !$0.tracks.isEmpty }.map(HopInItem.playlist)
+        var seen = Set<String>()
+        return Array((history + playlists + mostPlayed.map(HopInItem.track))
+            .lazy.filter { seen.insert($0.id).inserted }.prefix(6))
+    }
+
+    @ViewBuilder private func compactHome(width: CGFloat, topInset: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                MochyGlyph(name: "MochyMark", width: 27, height: 28).mochyLaunchMark()
+                Spacer()
+                ProfileAvatar(action: openProfile)
+            }
+            .padding(.horizontal, MochyUI.margin)
+            if appearance == .listenNow {
+                let songs = startListening
+                MochySectionHeading(title: "Start listening").padding(.horizontal, MochyUI.margin)
+                ScrollView(.horizontal) {
+                    LazyHStack(alignment: .top, spacing: 16) {
+                        ForEach(Array(stride(from: 0, to: songs.count, by: 3)), id: \.self) { start in
+                            VStack(spacing: 6) {
+                                ForEach(songs[start..<min(start + 3, songs.count)]) { track in
+                                    TrackRow(track: track, context: songs, radio: true).frame(minHeight: 54)
+                                }
+                            }
+                            .frame(width: width * 0.475 >= 320 ? width * 0.475 : width * 0.76)
+                        }
+                    }.padding(.horizontal, MochyUI.margin)
+                }.scrollIndicators(.hidden)
+            } else {
+                let columns = width >= 600 ? 3 : 2
+                MochySectionHeading(title: "Hop in").padding(.horizontal, MochyUI.margin)
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: columns), spacing: 10) {
+                    ForEach(hopInItems.prefix(columns * 2)) { item in hopInTile(item) }
+                }.padding(.horizontal, MochyUI.margin)
+            }
+        }
+        .padding(.top, topInset + 12).padding(.bottom, 34)
+        .accessibilityIdentifier(appearance == .listenNow ? "mochy-home-listen-now" : "mochy-home-hop-in")
+    }
+
+    @ViewBuilder private func hopInTile(_ item: HopInItem) -> some View {
+        switch item {
+        case .track(let track):
+            Button { player.startRadio(track) } label: {
+                hopInLabel(track.title, detail: track.artist, track: track)
+            }.buttonStyle(.plain)
+        case .playlist(let playlist):
+            NavigationLink {
+                PlaylistScreen(id: playlist.id)
+            } label: {
+                hopInLabel(playlist.name, detail: "\(playlist.tracks.count) songs",
+                           track: playlist.tracks.first.flatMap { library.data.tracks[$0] })
+            }.buttonStyle(.plain)
+        }
+    }
+
+    private func hopInLabel(_ title: String, detail: String, track: Track?) -> some View {
+        HStack(spacing: 11) {
+            if let track { Cover(track: track, size: 60) }
+            else { Image(systemName: "music.note.list").frame(width: 60, height: 60) }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(MochyUI.font(13.5, .semibold)).lineLimit(1)
+                Text(detail).font(MochyUI.font(11)).foregroundStyle(.white.opacity(0.5)).lineLimit(1)
+            }.frame(maxWidth: .infinity, alignment: .leading).padding(.trailing, 11)
+        }
+        .frame(height: 60)
+        .background(Color(hex: 0x1A1A1C), in: RoundedRectangle(cornerRadius: CoverRounding.radius(rounding, scale: 0.65, cap: 18)))
     }
 
     private func heroArea(height: CGFloat, topInset: CGFloat) -> some View {
