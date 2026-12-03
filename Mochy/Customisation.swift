@@ -325,7 +325,7 @@ struct PlaylistStyleSection: View {
             Text("Playlist styles").font(MochyUI.font(24, .bold)).accessibilityAddTraits(.isHeader)
             ScrollView(.horizontal) {
                 HStack(spacing: 11) {
-                    ForEach(PlaylistAppearance.allCases, id: .self) { style in
+                    ForEach(PlaylistAppearance.allCases, id: \.self) { style in
                         Button {
                             selection = style
                         } label: {
