@@ -484,6 +484,7 @@ struct Lyrics {
 
     // The Android retimer moves every line monotonically, then moves its words with it.
     func retimed(using map: SongVideoMap) -> Lyrics {
+        guard map.isShifted else { return self }
         var previous = 0
         let mapped = lines.map { line -> LyricLine in
             let original = Int(min(86_400, max(0, line.seconds)) * 1_000)

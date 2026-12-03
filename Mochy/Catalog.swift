@@ -688,7 +688,8 @@ enum Catalog {
 
     static func lyricTimingMap(for id: String, lyrics: Lyrics) async -> SongVideoMap? {
         guard youtubeID(id) == id, lyrics.timingQuality > 0, lyrics.lines.count >= 4 else { return nil }
-        return await captionAlignment(lyrics, tracks: captionTracks(id))?.map
+        let tracks = await captionTracks(id)
+        return await captionAlignment(lyrics, tracks: tracks)?.map
     }
 
     static func lyricTranslation(for id: String, language: String, lyrics: Lyrics, map: SongVideoMap?) async -> [String?]? {

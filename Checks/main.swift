@@ -105,6 +105,22 @@ let labels = verse.enumerated().map { index, _ in
 }
 verify(captionMatch.map { CaptionAligner.assignCues(lyrics: lateLyrics, map: $0.map, cues: labels) } ==
        labels.map { Optional($0.text) }, "assign each uploaded translation to its timed lyric row")
+verify(enhanced.retimed(using: SongVideoMap(runs: [
+    .init(fromSongMs: 0, toSongMs: 20_000, deltaMs: 80)
+])).lines == enhanced.lines, "keep Android's tolerance for slight caption timing noise")
+let japanese = ["沈むように溶けてゆくように", "二人だけの空が広がる夜に", "さよならだけだった",
+                "その一言で全てが分かった", "日が沈み出した空と君の姿", "フェンス越しに重なっていた"]
+let japaneseLyrics = Lyrics(japanese.enumerated().map { index, text in
+    Lyrics.stamp(milliseconds: 10_000 + index * 4_000) + text
+}.joined(separator: "\n"))
+let japaneseCues = japanese.enumerated().map { index, text in
+    let start = 7_000 + index * 4_000
+    return CaptionAligner.Cue(startMs: start, endMs: start + 2_000,
+                             text: text.replacingOccurrences(of: "フェンス", with: "ふぇんす"))
+}
+verify(CaptionAligner.align(lyrics: japaneseLyrics, cues: japaneseCues)
+       .map { abs($0.map.delta(at: 18_000) + 3_000) <= 250 } == true,
+       "match Japanese captions without spaces and normalize kana variation")
 verify(lateLyrics.highlightedIndex(at: 18.25) == 0 && lateLyrics.highlightedIndex(at: 100) == nil,
        "use Android's 300 millisecond lead and clear the last line during the outro")
 verify(youtubeID("https://youtu.be/dQw4w9WgXcQ?si=x") == "dQw4w9WgXcQ", "read YouTube short links")

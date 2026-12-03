@@ -36,6 +36,10 @@ struct SongVideoMap: Codable, Equatable, Sendable {
 
     let runs: [Run]
 
+    var isShifted: Bool {
+        runs.contains { run in abs(run.deltaMs) >= 250 || run.points.contains { abs($0.deltaMs) >= 250 } }
+    }
+
     func delta(at songMs: Int) -> Int {
         guard let after = runs.firstIndex(where: { $0.toSongMs >= songMs }) else {
             return runs.last?.delta(at: songMs) ?? 0
