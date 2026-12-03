@@ -410,7 +410,6 @@ struct MochyDetailSurface<Actions: View, Content: View>: View {
                     .allowsHitTesting(false)
             }
             .clipped()
-            .accessibilityIdentifier("playlist-header-classic")
         } else if let artwork, appearance == .flow {
             GeometryReader { frame in
                 ZStack(alignment: .bottomLeading) {
@@ -424,10 +423,8 @@ struct MochyDetailSurface<Actions: View, Content: View>: View {
                     titleAndActions
                 }.clipped()
             }.frame(height: height)
-                .accessibilityIdentifier("playlist-header-flow")
         } else {
             titleAndActions.padding(.top, appearance == .minimal ? 78 : 60)
-                .accessibilityIdentifier(appearance == .minimal ? "playlist-header-minimal" : "playlist-header")
         }
     }
 
@@ -437,6 +434,7 @@ struct MochyDetailSurface<Actions: View, Content: View>: View {
         VStack(alignment: .leading, spacing: 7) {
             Text(title).font(MochyUI.font(appearance == .minimal ? 32 : 34, .bold, relative: .largeTitle)).tracking(-1.2)
                 .lineLimit(2).accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("playlist-header-\(appearance.rawValue.lowercased())")
             if !detail.isEmpty {
                 Text(detail).font(MochyUI.font(13)).foregroundStyle(.white.opacity(0.62)).lineLimit(2)
             }

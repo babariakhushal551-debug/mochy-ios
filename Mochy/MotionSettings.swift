@@ -59,11 +59,15 @@ struct AnimationSettingsSection: View {
     var body: some View {
         VStack(spacing: 11) {
             VStack(alignment: .leading, spacing: 6) {
-                Toggle(isOn: $enabled) {
+                HStack {
                     Text("Animation").font(MochyUI.font(15, .semibold))
+                        .accessibilityHidden(true)
+                    Spacer()
+                    Toggle("Animation", isOn: $enabled)
+                        .labelsHidden()
+                        .tint(.gray)
+                        .accessibilityIdentifier("app-animation-toggle")
                 }
-                .tint(.gray)
-                .accessibilityIdentifier("app-animation-toggle")
 
                 Text(motion.rate == 1 ? "Follows your phone’s animation speed" : "On top of your phone’s animation speed")
                     .font(MochyUI.font(10, .medium))

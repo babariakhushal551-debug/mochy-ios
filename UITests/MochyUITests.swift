@@ -58,17 +58,18 @@ final class MochyUITests: XCTestCase {
         findCustomisation("playlist styles", in: app)
         let minimal = app.buttons["playlist-style-minimal"]
         XCTAssertTrue(minimal.waitForExistence(timeout: 10))
-        if !minimal.isHittable { app.buttons["playlist-style-classic"].swipeLeft() }
+        app.buttons["playlist-style-classic"].swipeLeft()
         minimal.tap()
+        XCTAssertTrue(minimal.isSelected)
         app.buttons["tab-library"].tap()
-        let header = app.descendants(matching: .any)["playlist-header-minimal"].firstMatch
+        let header = app.staticTexts["playlist-header-minimal"]
         if !header.waitForExistence(timeout: 4) { app.staticTexts[playlistName].tap() }
         XCTAssertTrue(header.waitForExistence(timeout: 10))
 
         openCustomisation(app)
         findCustomisation("playlist styles", in: app)
         let flow = app.buttons["playlist-style-flow"]
-        if !flow.isHittable { app.buttons["playlist-style-classic"].swipeRight() }
+        app.buttons["playlist-style-classic"].swipeRight()
         flow.tap()
     }
 
